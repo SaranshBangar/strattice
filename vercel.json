@@ -12,7 +12,7 @@
       },
       "resources": {
         "requests": {
-          "memory": "2Gi"
+          "memory": "1Gi"
         }
       },
       "terminationGracePeriodSeconds": 60,
