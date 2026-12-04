@@ -20,11 +20,11 @@ const CSP = [
   // script-src kills hydration locally (every client component dies silently). Production
   // bundles contain no eval and keep the strict policy.
   process.env.NODE_ENV === "development"
-    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://sdk.cashfree.com"
-    : "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com",
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://sdk.cashfree.com https://va.vercel-scripts.com"
+    : "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com https://va.vercel-scripts.com",
   // stream.binance.com / data-stream.binance.vision use port 9443 - a source without a
   // port implies the scheme default (443) and would block the live-price WebSocket.
-  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 wss://data-stream.binance.vision:9443 https://open.er-api.com https://api.cashfree.com https://sandbox.cashfree.com https://kv.better-auth.com https://dash.better-auth.com",
+  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 wss://data-stream.binance.vision:9443 https://open.er-api.com https://api.cashfree.com https://sandbox.cashfree.com https://kv.better-auth.com https://dash.better-auth.com https://va.vercel-scripts.com https://vitals.vercel-insights.com",
 ].join("; ");
 
 /** @type {import('next').NextConfig} */

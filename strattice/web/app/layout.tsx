@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "@fontsource/archivo/600.css";
 import "@fontsource/archivo/700.css";
 import "@fontsource/ibm-plex-mono/400.css";
@@ -186,6 +188,8 @@ export default function RootLayout({
             </div>
           </footer>
         </ToastProvider>
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
