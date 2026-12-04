@@ -13,37 +13,86 @@ const inputClass =
   "w-full rounded-md border border-line bg-inset px-3 py-2 text-sm text-fg placeholder-faint focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const labelClass = "block text-sm font-medium text-dim";
 
-// Per-exchange key setup, shown for whichever venue is selected.
-const STEPS: Record<Exchange, readonly (readonly [string, string])[]> = {
+// Per-exchange detailed onboarding steps, shown for whichever venue is selected.
+const STEPS: Record<
+  Exchange,
+  readonly { title: string; detail: string }[]
+> = {
   coindcx: [
-    [
-      "Create an API key on CoinDCX",
-      "Account → API dashboard → create a new key.",
-    ],
-    [
-      "Enable trading, disable withdrawals",
-      "The bot needs the first and must never have the second.",
-    ],
-    [
-      "Add our server IP to the key's allowlist",
-      "So the key only works from the machine that runs your bots.",
-    ],
+    {
+      title: "Open CoinDCX API Dashboard",
+      detail:
+        "Sign in to CoinDCX and go to Profile → API Dashboard → Create API Key (use the link below the form to jump straight there).",
+    },
+    {
+      title: "Enable Spot Trading only — never Withdrawals",
+      detail:
+        "Grant permission to read balances and place/cancel orders. Leave withdrawal permissions completely OFF so funds can never leave your account.",
+    },
+    {
+      title: "Complete CoinDCX 2FA / OTP & keep your keys visible",
+      detail:
+        "CoinDCX shows the API Key and Secret Key only once after confirmation. Leave IP restriction unset if your setup uses cloud-managed workers.",
+    },
+    {
+      title: "Paste your API Key & Secret below",
+      detail:
+        "Make sure CoinDCX (INR pairs) is selected above, give it a nickname if you like, and click Link CoinDCX. Keys are encrypted with AES-256-GCM at rest.",
+    },
+    {
+      title: "Pick a strategy and start in DRY_RUN",
+      detail:
+        "Add at least one strategy on Strategies, then flip Bot active ON below. Bots default to simulated DRY_RUN mode so you can verify fills on the Dashboard before ever enabling LIVE.",
+    },
   ],
   binance: [
-    [
-      "Create an API key on Binance",
-      "Profile → API Management → Create API → System generated.",
-    ],
-    [
-      "Enable Spot & Margin Trading only",
-      "Leave withdrawals and futures off - the bot trades spot, long-only.",
-    ],
-    [
-      "Restrict access to our server IP",
-      "Binance can disable trading on unrestricted keys, and an IP lock means a leaked key is useless elsewhere.",
-    ],
+    {
+      title: "Create a System-Generated API Key on Binance",
+      detail:
+        "Sign in to Binance and go to Profile → API Management → Create API → System generated (use the link below the form to open it directly).",
+    },
+    {
+      title: "Enable Reading + Spot & Margin Trading only",
+      detail:
+        "Check Enable Reading and Enable Spot & Margin Trading. Keep Enable Withdrawals, Futures, and Internal Transfers OFF — Strattice trades spot, long-only.",
+    },
+    {
+      title: "Review IP Access & 90-day Binance expiry",
+      detail:
+        "If prompted for IP restrictions, select Unrestricted unless you run a dedicated static-IP host. Note: Binance automatically disables trading permissions on unrestricted keys after 90 days, so refresh keys here if trading pauses.",
+    },
+    {
+      title: "Paste your API Key & Secret Key below",
+      detail:
+        "Confirm Binance (USDT pairs) is selected above and click Link Binance. Your secret is encrypted before storage and never displayed back.",
+    },
+    {
+      title: "Pick a strategy and test in DRY_RUN first",
+      detail:
+        "Enable at least one strategy on Strategies, switch Bot active ON below in simulated DRY_RUN mode, inspect paper performance on Dashboard, and switch to LIVE only when ready.",
+    },
   ],
 };
+
+function ConnectionStepsList({ exchange }: { exchange: Exchange }) {
+  return (
+    <ol className="space-y-3">
+      {STEPS[exchange].map((step, i) => (
+        <li key={step.title} className="flex gap-3">
+          <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-sm bg-white/5 font-mono text-[10px] text-faint">
+            {i + 1}
+          </span>
+          <div>
+            <div className="text-sm font-medium text-fg">{step.title}</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-muted">
+              {step.detail}
+            </div>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export function CredentialsForm({
   linked,
@@ -76,7 +125,7 @@ export function CredentialsForm({
             ? `Switched to ${meta.label} - the bot is back in DRY_RUN`
             : linked
               ? "API keys replaced"
-              : `${meta.label} account linked`,
+              : `${meta.label} linked — next, pick a strategy and turn your bot on`,
           "success",
         );
         formRef.current?.reset();
@@ -104,49 +153,68 @@ export function CredentialsForm({
 
   if (linked && !showForm) {
     return (
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setShowForm(true)}
-          className="rounded-md bg-white/5 px-3 py-1.5 text-sm font-medium text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          Replace keys or switch exchange
-        </button>
-        {!confirmRemove ? (
+      <div className="mt-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={pending}
-            onClick={() => setConfirmRemove(true)}
-            className="rounded-md bg-loss/10 px-3 py-1.5 text-sm font-medium text-loss transition-colors hover:bg-loss/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:opacity-50"
+            onClick={() => setShowForm(true)}
+            className="rounded-md bg-white/5 px-3 py-1.5 text-sm font-medium text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            Remove keys
+            Replace keys or switch exchange
           </button>
-        ) : (
-          <div className="flex items-center gap-2">
+          {!confirmRemove ? (
             <button
               type="button"
               disabled={pending}
-              onClick={removeKeys}
-              className="rounded-md bg-loss px-3 py-1.5 text-sm font-medium text-white transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:opacity-50"
+              onClick={() => setConfirmRemove(true)}
+              className="rounded-md bg-loss/10 px-3 py-1.5 text-sm font-medium text-loss transition-colors hover:bg-loss/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:opacity-50"
             >
-              {pending ? "Removing…" : "Confirm remove"}
+              Remove keys
             </button>
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => setConfirmRemove(false)}
-              className="rounded-md px-2.5 py-1.5 text-sm text-muted hover:text-fg"
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pending}
+                onClick={removeKeys}
+                className="rounded-md bg-loss px-3 py-1.5 text-sm font-medium text-white transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:opacity-50"
+              >
+                {pending ? "Removing…" : "Confirm remove"}
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => setConfirmRemove(false)}
+                className="rounded-md px-2.5 py-1.5 text-sm text-muted hover:text-fg"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+
+        <details className="rounded-lg border border-line bg-inset/60 px-3.5 py-2.5 text-xs">
+          <summary className="cursor-pointer select-none font-medium text-dim hover:text-fg">
+            How to create or rotate {EXCHANGE_META[linkedExchange].label} API keys
+          </summary>
+          <div className="mt-3 space-y-3">
+            <a
+              href={EXCHANGE_META[linkedExchange].keysUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block font-mono text-[11px] text-accent hover:underline"
             >
-              Cancel
-            </button>
+              Open {EXCHANGE_META[linkedExchange].label} API settings ↗
+            </a>
+            <ConnectionStepsList exchange={linkedExchange} />
           </div>
-        )}
+        </details>
       </div>
     );
   }
 
   return (
-    <div className="mt-4 max-w-md space-y-4">
+    <div className="mt-4 max-w-xl space-y-5">
       <fieldset>
         <legend className={labelClass}>Exchange</legend>
         <div
@@ -191,19 +259,22 @@ export function CredentialsForm({
         )}
       </fieldset>
 
-      <ol className="space-y-2.5">
-        {STEPS[exchange].map(([title, hint], i) => (
-          <li key={title} className="flex gap-3">
-            <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-sm bg-white/5 font-mono text-[10px] text-faint">
-              {i + 1}
-            </span>
-            <div>
-              <div className="text-sm text-fg">{title}</div>
-              <div className="text-xs text-muted">{hint}</div>
-            </div>
-          </li>
-        ))}
-      </ol>
+      <div className="rounded-lg border border-line bg-inset/60 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
+            How to connect {meta.label}
+          </span>
+          <a
+            href={meta.keysUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-[11px] text-accent hover:underline"
+          >
+            Open {meta.label} API settings ↗
+          </a>
+        </div>
+        <ConnectionStepsList exchange={exchange} />
+      </div>
 
       <form ref={formRef} onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5">

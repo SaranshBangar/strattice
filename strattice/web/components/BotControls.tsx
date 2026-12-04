@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { setBotAction, goLiveAction } from "@/app/actions";
 import { useToast } from "@/components/Toast";
@@ -86,6 +87,18 @@ export function BotControls({
           Link your exchange API keys above to enable the bot.
         </p>
       )}
+      {linked && enabledStrategies === 0 && (
+        <p className="mt-3 rounded-md border border-accent/30 bg-accent/10 px-3 py-2 text-sm text-dim">
+          Your keys are linked. Next,{" "}
+          <Link
+            href="/strategies"
+            className="font-medium text-accent underline-offset-2 hover:underline"
+          >
+            add and enable at least one strategy
+          </Link>{" "}
+          before turning the bot on.
+        </p>
+      )}
 
       <div className="mt-4 space-y-4">
         <div className="flex items-center justify-between gap-4">
@@ -147,7 +160,7 @@ export function BotControls({
                 <span className="font-semibold text-warn">
                   You are about to trade real money.
                 </span>{" "}
-                Bots will place real buy/sell orders against your {exchangeLabel}
+                Bots will place real buy/sell orders against your {exchangeLabel}{" "}
                 balance from the next poll. Simulated results never guarantee
                 live ones.
               </p>
