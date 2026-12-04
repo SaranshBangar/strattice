@@ -66,7 +66,9 @@ export default async function AccountPage() {
               (INR pairs) or Binance (USDT pairs).
             </p>
 
-            {bot.last_error?.includes("API keys look invalid") && (
+            {/api key|credential|unreadable|re-save/i.test(
+              bot.last_error ?? "",
+            ) && (
               <p className="mt-3 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-sm text-warn">
                 {bot.last_error}
               </p>

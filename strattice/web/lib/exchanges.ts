@@ -42,7 +42,7 @@ export const EXCHANGE_META: Record<Exchange, ExchangeMeta> = {
     quoteSymbol: "$",
     keysUrl: "https://www.binance.com/en/my/settings/api-management",
     keyHelp:
-      "Create a key in Binance → API Management with “Enable Spot & Margin Trading” only. Never enable withdrawals; restricting it to a trusted IP is safest.",
+      "Create a System generated key in Binance → API Management with “Enable Reading” and “Enable Spot & Margin Trading” only. Never enable withdrawals.",
     costNote:
       "~0.24% per round trip: 0.1% fee + 18% GST each side (no TDS withheld on spot trades - you still owe VDA tax).",
     frictionPct: 0.24,
