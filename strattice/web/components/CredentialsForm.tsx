@@ -30,9 +30,9 @@ const STEPS: Record<
         "Grant permission to read balances and place/cancel orders. Leave withdrawal permissions completely OFF so funds can never leave your account.",
     },
     {
-      title: "Complete CoinDCX 2FA / OTP & keep your keys visible",
+      title: "Handle CoinDCX's IP binding field & 2FA",
       detail:
-        "CoinDCX shows the API Key and Secret Key only once after confirmation. Leave IP restriction unset if your setup uses cloud-managed workers.",
+        "CoinDCX requires an IP address when creating a key and shows the Secret only once after 2FA/OTP. Strattice currently runs on dynamic cloud IPs (no single static IPv4 yet): for DRY_RUN practice mode, Strattice never calls signed CoinDCX endpoints so you can bind your own IP to test strategies immediately. For LIVE spot trading without a static IP, use Binance (unrestricted IP access supported) until static outbound IPs are enabled for CoinDCX.",
     },
     {
       title: "Paste your API Key & Secret below",
@@ -74,23 +74,55 @@ const STEPS: Record<
   ],
 };
 
+const COMMON_FAQ: readonly { q: string; a: string }[] = [
+  {
+    q: "What static outbound IP should I whitelist for CoinDCX?",
+    a: "Strattice currently runs on dynamic cloud infrastructure and does not yet expose a fixed static IPv4 for CoinDCX live IP whitelisting. In DRY_RUN practice mode, the engine only reads public market candles and never hits authenticated CoinDCX endpoints — so you can bind your own IP on CoinDCX to link keys and test strategies right away. If you want to run LIVE trades today without a static IP, Binance allows unrestricted-IP keys (renewed every 90 days) with withdrawals disabled.",
+  },
+  {
+    q: "My bot is ON, why does Dashboard say 'Engine has not reported yet'?",
+    a: "The worker supervisor reconciles active bots every 60 seconds, so allow 1–2 minutes after turning Bot active ON for the first heartbeat to appear. Also verify that at least one strategy is enabled on Strategies and check above for any amber warning banner asking you to re-save your keys.",
+  },
+  {
+    q: "Why are there zero DRY_RUN fills even though my bot is running?",
+    a: "DRY_RUN evaluates live market candles in real time and only records a simulated trade when your strategy's entry rule actually triggers (e.g., a breakout or crossover). A pulsing green status dot and a recent 'last engine heartbeat' on Dashboard confirm your engine is running normally while waiting for a signal.",
+  },
+];
+
 function ConnectionStepsList({ exchange }: { exchange: Exchange }) {
   return (
-    <ol className="space-y-3">
-      {STEPS[exchange].map((step, i) => (
-        <li key={step.title} className="flex gap-3">
-          <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-sm bg-white/5 font-mono text-[10px] text-faint">
-            {i + 1}
-          </span>
-          <div>
-            <div className="text-sm font-medium text-fg">{step.title}</div>
-            <div className="mt-0.5 text-xs leading-relaxed text-muted">
-              {step.detail}
+    <div className="space-y-4">
+      <ol className="space-y-3">
+        {STEPS[exchange].map((step, i) => (
+          <li key={step.title} className="flex gap-3">
+            <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-sm bg-white/5 font-mono text-[10px] text-faint">
+              {i + 1}
+            </span>
+            <div>
+              <div className="text-sm font-medium text-fg">{step.title}</div>
+              <div className="mt-0.5 text-xs leading-relaxed text-muted">
+                {step.detail}
+              </div>
             </div>
-          </div>
-        </li>
-      ))}
-    </ol>
+          </li>
+        ))}
+      </ol>
+      <div className="border-t border-line pt-3">
+        <div className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
+          Common onboarding questions
+        </div>
+        <dl className="space-y-2.5">
+          {COMMON_FAQ.map((item) => (
+            <div key={item.q}>
+              <dt className="text-xs font-medium text-fg">{item.q}</dt>
+              <dd className="mt-0.5 text-xs leading-relaxed text-muted">
+                {item.a}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
   );
 }
 
