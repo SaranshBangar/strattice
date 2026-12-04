@@ -20,6 +20,8 @@
     "@better-auth/infra": "^0.3.4",
     "@fontsource/archivo": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "better-auth": "^1.6.22",
     "drizzle-orm": "^0.45.4",
     "next": "15.5.29",
