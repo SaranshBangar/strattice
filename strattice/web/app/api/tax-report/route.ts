@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { getUser } from "@/lib/session";
-import { financialYear, taxReportRows } from "@/lib/queries";
+import {
+  financialYear,
+  financialYearBounds,
+  taxReportRows,
+} from "@/lib/queries";
+import { csvCell } from "@/lib/csv";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +16,7 @@ export async function GET(req: Request) {
   if (!user)
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
-  // ?fy=2026 selects FY 2026-27; default is the current FY.
+  // ?fy=2026 selects FY 2026-27 (Apr 1 00:00 IST .. Mar 31 23:59:59 IST); default is current FY.
   const url = new URL(req.url);
   const fyParam = url.searchParams.get("fy");
   const now = new Date();
@@ -21,17 +26,14 @@ export async function GET(req: Request) {
     if (!Number.isInteger(y) || y < 2020 || y > now.getUTCFullYear() + 1) {
       return NextResponse.json({ error: "invalid fy" }, { status: 400 });
     }
-    fy = {
-      startISO: `${y}-04-01`,
-      endISO: `${y + 1}-04-01`,
-      label: `FY ${y}-${String((y + 1) % 100).padStart(2, "0")}`,
-    };
+    fy = financialYearBounds(y);
   }
 
   const rows = await taxReportRows(user.id, fy.startISO, fy.endISO);
   const head = [
     "time_utc",
     "market",
+    "quote_currency",
     "strategy",
     "qty",
     "sale_price",
@@ -39,18 +41,12 @@ export async function GET(req: Request) {
     "realized_pnl",
     "tds_withheld",
   ];
-  const esc = (v: unknown) => {
-    let s = String(v ?? "");
-    // Neutralize spreadsheet formula injection (=, +, -, @ starters) - strategy
-    // names are user-controlled and this file is destined for Excel. Plain
-    // numbers (e.g. negative P&L) are left untouched.
-    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const lines = rows.map((r) =>
-    [
+  const lines = rows.map((r) => {
+    const quoteCurrency = /_USDT$/i.test(r.market) ? "USDT" : "INR";
+    return [
       r.ts,
       r.market,
+      quoteCurrency,
       r.strategy,
       r.qty,
       r.price,
@@ -58,15 +54,15 @@ export async function GET(req: Request) {
       r.realized_pnl,
       r.tds,
     ]
-      .map(esc)
-      .join(","),
-  );
+      .map(csvCell)
+      .join(",");
+  });
   const csv = [head.join(","), ...lines].join("\n") + "\n";
 
   return new NextResponse(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="vda-sells-${fy.startISO.slice(0, 4)}-${fy.endISO.slice(0, 4)}.csv"`,
+      "Content-Disposition": `attachment; filename="vda-sells-${fy.startYear}-${fy.endYear}.csv"`,
       "Cache-Control": "no-store",
     },
   });

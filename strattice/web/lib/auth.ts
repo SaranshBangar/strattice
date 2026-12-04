@@ -1,9 +1,11 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { after } from "next/server";
 import { db } from "./db";
 import * as schema from "./auth-schema";
 import { dash } from "@better-auth/infra";
-import { getUserContact } from "./queries";
+import { getSubscription, getUserContact } from "./queries";
+import { cancelSubscription } from "./cashfree";
 import { rateLimitStore } from "./rate-limit-store";
 import {
   sendSignUpEmail,
@@ -11,6 +13,16 @@ import {
   sendVerifyEmail,
   sendResetEmail,
 } from "./email";
+
+function runInBackground(fn: () => Promise<unknown>) {
+  try {
+    after(async () => {
+      await fn();
+    });
+  } catch {
+    void fn();
+  }
+}
 
 // Fail closed in production: with no secret, sessions are signed with a predictable
 // default and can be forged. The env is intentionally absent during `next build`
@@ -97,16 +109,24 @@ export const auth = betterAuth({
       devLogLink("verify email", url);
       await sendVerifyEmail(user.email, url, user.name);
     },
+    afterEmailVerification: async (user) => {
+      runInBackground(() => sendSignUpEmail(user.email, user.name));
+    },
   },
-  // Notification emails. The welcome fires on user creation; the sign-in mail is skipped
-  // for accounts younger than 60s so a fresh Google sign-up (which does create a session)
-  // gets only the welcome. Password sign-ups create no session until verified, so their
-  // sign-in mail naturally waits until they actually log in.
+  // Notification emails. Welcome fires only once emailVerified is true (OAuth on user
+  // creation, or after verification for email/password sign-ups). Sign-in mail skips
+  // accounts younger than 60s so a fresh Google sign-up gets only the welcome.
   databaseHooks: {
     user: {
       create: {
-        after: async (user: { email: string; name?: string | null }) => {
-          await sendSignUpEmail(user.email, user.name);
+        after: async (user: {
+          email: string;
+          name?: string | null;
+          emailVerified?: boolean;
+        }) => {
+          if (user.emailVerified) {
+            runInBackground(() => sendSignUpEmail(user.email, user.name));
+          }
         },
       },
     },
@@ -115,9 +135,14 @@ export const auth = betterAuth({
         after: async (session: { userId: string }) => {
           const u = await getUserContact(session.userId);
           if (!u) return;
-          const fresh =
-            u.created_at != null && Date.now() / 1000 - u.created_at < 60;
-          if (!fresh) await sendSignInEmail(u.email, u.name);
+          const createdS =
+            u.created_at != null
+              ? u.created_at > 1e12
+                ? u.created_at / 1000
+                : u.created_at
+              : null;
+          const fresh = createdS != null && Date.now() / 1000 - createdS < 60;
+          if (!fresh) runInBackground(() => sendSignInEmail(u.email, u.name));
         },
       },
     },
@@ -139,22 +164,41 @@ export const auth = betterAuth({
   },
   // Hard delete, no verification email step - every user-owned table (credentials,
   // strategies, trades, equity_snapshots, bot_state, ...) has ON DELETE CASCADE in
-  // schema.sql, so removing the user row is enough. The supervisor's next poll (<=30s)
-  // naturally stops the now-orphaned engine subprocess - see strattice/worker/supervisor.py.
+  // schema.sql, so removing the user row is enough. Cancel any active Cashfree mandate
+  // before cascading so deleted users are never billed again.
   user: {
     deleteUser: {
       enabled: true,
+      beforeDelete: async (user: { id: string }) => {
+        const sub = await getSubscription(user.id);
+        if (
+          sub?.cashfree_sub_id &&
+          (sub.status === "active" ||
+            sub.status === "pending" ||
+            sub.status === "past_due")
+        ) {
+          await cancelSubscription(sub.cashfree_sub_id);
+        }
+      },
     },
   },
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: process.env.BETTER_AUTH_URL,
-  // Origins allowed to call the auth API. baseURL is prod, so local dev and the
-  // www/apex variants must be whitelisted or Better Auth rejects with "invalid origin".
+  // Origins allowed to call the auth API. Localhost is permitted outside production only.
   trustedOrigins: [
     process.env.BETTER_AUTH_URL,
     "https://strattice.in",
     "https://www.strattice.in",
-    "http://localhost:3000",
+    ...(process.env.NODE_ENV !== "production" ? ["http://localhost:3000"] : []),
   ].filter(Boolean) as string[],
+  advanced: {
+    ipAddress: {
+      ipAddressHeaders: [
+        "x-vercel-forwarded-for",
+        "cf-connecting-ip",
+        "x-real-ip",
+      ],
+    },
+  },
   plugins: [dash()],
 });

@@ -7,7 +7,8 @@ import yaml
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
+if os.getenv("BOT_NO_DOTENV") != "1":
+    load_dotenv(ROOT / ".env")
 
 
 def load(path: str | None = None) -> dict:

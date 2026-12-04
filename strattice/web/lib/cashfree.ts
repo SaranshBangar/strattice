@@ -1,8 +1,8 @@
 // Cashfree Subscriptions (recurring) REST client + webhook verification. Raw fetch (no SDK dep).
 // Docs: https://www.cashfree.com/docs/api-reference/payments/latest/subscription/overview
 // Plans are created INLINE in the subscription (plan_details) - no separate plan registry.
-import { createHmac, timingSafeEqual } from "crypto";
 import { resolveTier, type TierName } from "./entitlements";
+export { verifyWebhook } from "./cashfree-webhook";
 
 const MODE =
   process.env.CASHFREE_MODE === "production" ? "production" : "sandbox";
@@ -31,6 +31,7 @@ async function call(method: string, path: string, body?: unknown) {
     headers: headers(),
     body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok)
@@ -40,6 +41,7 @@ async function call(method: string, path: string, body?: unknown) {
 
 export interface CreateSubArgs {
   subscriptionId: string;
+  userId: string;
   tier: Exclude<TierName, "free">;
   customer: { name: string; email: string; phone: string };
   returnUrl: string;
@@ -47,6 +49,9 @@ export interface CreateSubArgs {
 
 export async function createSubscription(a: CreateSubArgs) {
   const t = resolveTier(a.tier);
+  if (t.priceInr <= 0) {
+    throw new Error(`Tier "${t.name}" has no configured paid price.`);
+  }
   const res = await call("POST", "/subscriptions", {
     subscription_id: a.subscriptionId,
     customer_details: {
@@ -69,6 +74,7 @@ export async function createSubscription(a: CreateSubArgs) {
       authorization_amount_refund: true,
     },
     subscription_meta: { return_url: a.returnUrl },
+    subscription_tags: { user_id: a.userId, tier: t.name },
     subscription_note: t.name,
   });
   // response carries subscription_id + subscription_session_id for the JS checkout
@@ -85,22 +91,6 @@ export async function getSubscription(id: string) {
 
 export async function cancelSubscription(id: string) {
   return call("POST", `/subscriptions/${id}/manage`, { action: "CANCEL" });
-}
-
-/** Verify a Cashfree webhook. Signature = base64(HMAC_SHA256(timestamp + rawBody, secret)). */
-export function verifyWebhook(
-  rawBody: string,
-  signature: string,
-  timestamp: string,
-): boolean {
-  const secret = process.env.CASHFREE_SECRET_KEY;
-  if (!secret || !signature) return false;
-  const expected = createHmac("sha256", secret)
-    .update(timestamp + rawBody)
-    .digest("base64");
-  const a = Buffer.from(expected),
-    b = Buffer.from(signature);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export const cashfreeMode = MODE;

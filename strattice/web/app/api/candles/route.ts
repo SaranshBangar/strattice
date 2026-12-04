@@ -61,9 +61,17 @@ export async function GET(req: Request) {
       const r = await fetch(host + path, {
         next: { revalidate: 5 },
         headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(8_000),
       });
       if (!r.ok) {
         lastStatus = r.status;
+        // Invalid symbol / client error will fail on every mirror; stop amplifying.
+        if (r.status === 400 || r.status === 404) {
+          return NextResponse.json(
+            { error: "unknown symbol" },
+            { status: 400 },
+          );
+        }
         continue; // try the next mirror
       }
       const data = await r.json();

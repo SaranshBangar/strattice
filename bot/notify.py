@@ -29,7 +29,8 @@ from .reliability import register_secrets, scrub
 log = logging.getLogger("notify")
 
 register_secrets(config.TELEGRAM_TOKEN, config.INTERNAL_API_KEY,
-                 config.API_KEY, config.SECRET_KEY)
+                 config.API_KEY, config.SECRET_KEY,
+                 config.BINANCE_API_KEY, config.BINANCE_SECRET_KEY)
 
 _QUEUE_MAXSIZE = 200
 _queue: "queue.Queue[tuple]" = queue.Queue(maxsize=_QUEUE_MAXSIZE)

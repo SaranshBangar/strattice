@@ -7,11 +7,21 @@ the Max tier). Tier trades/day -> risk.max_trades_per_day (the bot already enfor
 """
 from __future__ import annotations
 
+import math
+import os
+import re
 from pathlib import Path
 
 import yaml
 
 import entitlements  # flat import: run with strattice/worker on sys.path (not as 'platform.*')
+
+ALLOWED_HF_MODELS = frozenset({"amazon/chronos-2", "amazon/chronos-bolt-tiny"})
+MAX_USER_STRATEGIES = 50
+_CUSTOM_ALLOWED_KINDS = frozenset({
+    "trend", "sma_cross", "rsi", "breakout", "bollinger",
+    "volume", "volatility", "change", "confirm",
+})
 
 # Proven per-template defaults, lifted from config.yaml (the DAILY profile validated in
 # research/FINDINGS.md — the engine trades 1d bars). {exits..., market, params}.
@@ -198,7 +208,7 @@ def _clamp(v, lo: float, hi: float, dflt: float) -> float:
         v = float(v)
     except (TypeError, ValueError):
         return dflt
-    if v != v:  # NaN never survives into a config
+    if not math.isfinite(v):  # NaN/inf never survive into a config
         return dflt
     return min(hi, max(lo, v))
 
@@ -208,18 +218,60 @@ def _clamp(v, lo: float, hi: float, dflt: float) -> float:
 # data from the web DB. The web UI enforces the real per-param bounds; this layer is
 # defense in depth so a tampered row can never emit a config that crash-loops an engine
 # or smuggles junk types into strategy math.
-_MARKET_RE = __import__("re").compile(r"^[BI]-[A-Z0-9]{1,15}_[A-Z0-9]{1,15}$")
-_NAME_RE = __import__("re").compile(r"^[A-Za-z0-9_-]{1,48}$")
-_STR_VALUE_RE = __import__("re").compile(r"^[A-Za-z0-9/_.:-]{1,100}$")
+_MARKET_RE = re.compile(r"^[BI]-[A-Z0-9]{1,15}_[A-Z0-9]{1,15}$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+_STR_VALUE_RE = re.compile(r"^[A-Za-z0-9/_.:-]{1,100}$")
 _MAX_CUSTOM_PARAMS_BYTES = 100_000  # a custom rule JSON larger than this is dropped
+
+
+def _sanitize_custom_params(p: dict) -> dict:
+    """Strictly sanitize user-built custom strategy JSON rules before writing YAML."""
+    out: dict = {}
+    if isinstance(p.get("name"), str) and p["name"].strip():
+        out["name"] = p["name"].strip()[:64]
+    raw_rules = p.get("rules")
+    clean_rules: list[dict] = []
+    if isinstance(raw_rules, list):
+        for r in raw_rules[:20]:
+            if not isinstance(r, dict):
+                continue
+            kind = r.get("kind")
+            if kind not in _CUSTOM_ALLOWED_KINDS:
+                continue
+            cr: dict = {"kind": kind}
+            for ik, (lo, hi, dflt) in (
+                ("period", (1, 500, 14)),
+                ("fast", (1, 500, 20)),
+                ("slow", (1, 500, 50)),
+                ("within", (1, 20, 3)),
+                ("lookback", (1, 500, 20)),
+            ):
+                if ik in r:
+                    cr[ik] = int(_clamp(r[ik], lo, hi, dflt))
+            for fk, (lo, hi, dflt) in (
+                ("value", (-100.0, 1000.0, 30.0)),
+                ("buffer", (-50.0, 50.0, 0.2)),
+                ("k", (0.1, 10.0, 2.0)),
+                ("mult", (0.1, 50.0, 1.5)),
+            ):
+                if fk in r:
+                    cr[fk] = float(_clamp(r[fk], lo, hi, dflt))
+            if "op" in r and r["op"] in ("above", "below"):
+                cr["op"] = r["op"]
+            if "band" in r and r["band"] in ("below_lower", "above_upper"):
+                cr["band"] = r["band"]
+            clean_rules.append(cr)
+    out["rules"] = clean_rules
+    if isinstance(p.get("exits"), dict):
+        out["exits"] = p["exits"]
+    return out
 
 
 def _clean_params(tpl: str, user_params: dict | None) -> dict:
     """Merge user param overrides over the template defaults, treating the overrides as
     hostile: unknown keys are dropped (whitelist = the template's own default keys),
     values are coerced to the default's type and clamped to sane numeric ranges, and
-    strings are length/charset-bounded. `custom` rule JSON passes through size-capped -
-    bot/strategies/custom.py is its (defensive) interpreter."""
+    strings are length/charset-bounded. `custom` rule JSON is sanitized and capped."""
     defaults = TEMPLATE_DEFAULTS[tpl]["params"]
     if tpl == "custom":
         p = user_params if isinstance(user_params, dict) else {}
@@ -229,7 +281,7 @@ def _clean_params(tpl: str, user_params: dict | None) -> dict:
                 return dict(defaults)
         except (TypeError, ValueError):
             return dict(defaults)
-        return {**defaults, **p}
+        return _sanitize_custom_params(p)
     out = dict(defaults)
     if not isinstance(user_params, dict):
         return out
@@ -246,7 +298,10 @@ def _clean_params(tpl: str, user_params: dict | None) -> dict:
         elif isinstance(dv, float):
             out[k] = float(_clamp(v, -100.0, 100.0, dv))
         elif isinstance(dv, str):
-            out[k] = v if isinstance(v, str) and _STR_VALUE_RE.match(v) else dv
+            if tpl == "hf_forecast" and k == "model":
+                out[k] = v if isinstance(v, str) and v in ALLOWED_HF_MODELS else dv
+            else:
+                out[k] = v if isinstance(v, str) and _STR_VALUE_RE.match(v) else dv
         # any other default type (lists etc.): keep the default, drop the override
     return out
 
@@ -364,13 +419,15 @@ def market_for(exchange: str, market: str) -> str:
 
 
 def build_config(tier: str, requested: list[dict], *, kill_switch_file: str,
-                 exchange: str = "coindcx") -> dict:
+                 exchange: str = "coindcx", allow_shorting: bool = True) -> dict:
     """Full config dict for a user. Applies tier caps via entitlements, sets trades/day,
     and the exchange profile (quote currency, friction, BTC overlay market)."""
     ex = normalize_exchange(exchange)
     prof = EXCHANGE_PROFILE[ex]
     t = entitlements.resolve(tier)
-    allowed = entitlements.allowed_strategies(tier, requested)
+    allowed = entitlements.allowed_strategies(
+        tier, requested, allow_shorting=allow_shorting
+    )[:MAX_USER_STRATEGIES]
     cfg = {k: (v.copy() if isinstance(v, dict) else v) for k, v in _BASE.items()}
     cfg = {"exchange": ex, **cfg}
     cfg["quote_currency"] = prof["quote_currency"]
@@ -391,14 +448,24 @@ def build_config(tier: str, requested: list[dict], *, kill_switch_file: str,
 
 
 def write_config(path: Path, cfg: dict, dumped: str | None = None) -> bool:
-    """Write YAML only if changed (engine re-reads each poll; avoid needless churn). True if written.
+    """Atomically write YAML only if changed (engine re-reads each poll; avoid needless churn).
     Pass `dumped` when the caller already has yaml.safe_dump(cfg, sort_keys=False) (e.g. because
     it also needs it for a change-hash) to avoid dumping the same config twice."""
     new = dumped if dumped is not None else yaml.safe_dump(cfg, sort_keys=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and path.read_text(encoding="utf-8") == new:
         return False
-    path.write_text(new, encoding="utf-8")
+    tmp = path.with_suffix(".yaml.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(new)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.replace(tmp, path)
     return True
 
 

@@ -7,12 +7,14 @@ from __future__ import annotations
 
 
 def sma(values: list[float], n: int) -> float | None:
+    if n <= 0:
+        return None
     return sum(values[-n:]) / n if len(values) >= n else None
 
 
 def atr(candles: list[dict], n: int) -> float | None:
     """Average True Range over the last n bars (Wilder's TR, simple mean)."""
-    if len(candles) < n + 1:
+    if n <= 0 or len(candles) < n + 1:
         return None
     trs = []
     for i in range(-n, 0):
@@ -22,13 +24,13 @@ def atr(candles: list[dict], n: int) -> float | None:
 
 
 def avg_volume(candles: list[dict], n: int) -> float | None:
-    if len(candles) < n:
+    if n <= 0 or len(candles) < n:
         return None
     return sum(c["volume"] for c in candles[-n:]) / n
 
 
 def rsi(closes: list[float], n: int) -> float | None:
-    if len(closes) < n + 1:
+    if n <= 0 or len(closes) < n + 1:
         return None
     gains = losses = 0.0
     for i in range(-n, 0):
@@ -82,7 +84,7 @@ def ema_series(values: list[float], n: int) -> list[float | None]:
 
 def stdev(values: list[float], n: int) -> float | None:
     """Population standard deviation of the last n values."""
-    if len(values) < n:
+    if n <= 0 or len(values) < n:
         return None
     w = values[-n:]
     m = sum(w) / n

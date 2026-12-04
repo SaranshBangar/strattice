@@ -70,75 +70,111 @@ async function cmd(
 
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 
+const SMTP_TIMEOUT_MS = 10_000;
+const EMAIL_RE =
+  /^[^\s<>@,;:"()[\]\\]+@[^\s<>@,;:"()[\]\\]+\.[^\s<>@,;:"()[\]\\]+$/;
+
+export function isValidEmailAddress(addr: string): boolean {
+  return addr.length > 0 && addr.length <= 254 && EMAIL_RE.test(addr);
+}
+
+function attachTimeout(s: net.Socket): net.Socket {
+  s.setTimeout(SMTP_TIMEOUT_MS, () => {
+    s.destroy(new Error("SMTP timeout"));
+  });
+  return s;
+}
+
 /** Send one HTML email. Throws on protocol failure; callers wrap in try/catch. */
 async function smtpSend(to: string, subject: string, html: string) {
   const host = process.env.SMTP_HOST;
   const port = Number(process.env.SMTP_PORT || 587);
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
-  const fromAddr = process.env.SMTP_FROM || user;
+  const fromAddr = (process.env.SMTP_FROM || user || "").trim();
+  const cleanTo = to.trim();
   if (!host || !user || !pass || !fromAddr) {
-    console.warn(`[email] SMTP not configured; skipping "${subject}" -> ${to}`);
-    return;
+    console.warn(`[email] SMTP not configured; skipping "${subject}" -> ${cleanTo}`);
+    return false;
+  }
+  if (!isValidEmailAddress(cleanTo) || !isValidEmailAddress(fromAddr)) {
+    throw new Error("Invalid email address for SMTP envelope");
   }
   const fromName = process.env.SMTP_FROM_NAME || BRAND;
   const domain = fromAddr.split("@")[1] || "localhost";
   const ehlo = `EHLO ${domain}`;
 
-  let sock: net.Socket;
-  if (port === 465) {
-    sock = await connectTls({ host, port, servername: host });
-  } else {
-    // Plain connect, greet, then upgrade with STARTTLS.
-    const plain = await new Promise<net.Socket>((resolve, reject) => {
-      const s = net.connect({ host, port }, () => resolve(s));
-      s.once("error", reject);
-    });
-    const readP = makeReader(plain);
-    await readP(); // greeting
-    await cmd(plain, readP, ehlo, [250]);
-    await cmd(plain, readP, "STARTTLS", [220]);
-    sock = await connectTls({ socket: plain, servername: host });
+  let sock: net.Socket | null = null;
+  try {
+    if (port === 465) {
+      sock = attachTimeout(await connectTls({ host, port, servername: host }));
+    } else {
+      // Plain connect, greet, then upgrade with STARTTLS.
+      const plain = attachTimeout(
+        await new Promise<net.Socket>((resolve, reject) => {
+          const s = net.connect({ host, port }, () => resolve(s));
+          s.setTimeout(SMTP_TIMEOUT_MS, () =>
+            s.destroy(new Error("SMTP connect timeout")),
+          );
+          s.once("error", reject);
+        }),
+      );
+      const readP = makeReader(plain);
+      await readP(); // greeting
+      await cmd(plain, readP, ehlo, [250]);
+      await cmd(plain, readP, "STARTTLS", [220]);
+      sock = attachTimeout(
+        await connectTls({ socket: plain, servername: host }),
+      );
+    }
+
+    const read = makeReader(sock);
+    if (port === 465) await read(); // greeting on implicit-TLS socket
+    await cmd(sock, read, ehlo, [250]);
+    await cmd(sock, read, "AUTH LOGIN", [334]);
+    await cmd(sock, read, b64(user), [334]);
+    await cmd(sock, read, b64(pass), [235]);
+    await cmd(sock, read, `MAIL FROM:<${fromAddr}>`, [250]);
+    await cmd(sock, read, `RCPT TO:<${cleanTo}>`, [250, 251]);
+    await cmd(sock, read, "DATA", [354]);
+
+    const headers = [
+      `From: ${fromName.replace(/[\r\n]/g, " ")} <${fromAddr}>`,
+      `To: <${cleanTo}>`,
+      `Subject: ${subject.replace(/[\r\n]/g, " ")}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <${randomUUID()}@${domain}>`,
+      "MIME-Version: 1.0",
+      "Content-Type: text/html; charset=utf-8",
+      "Content-Transfer-Encoding: 8bit",
+    ].join("\r\n");
+    const body = html.replace(/\r?\n/g, "\r\n").replace(/\r\n\./g, "\r\n.."); // CRLF + dot-stuff
+    sock.write(headers + "\r\n\r\n" + body + "\r\n.\r\n");
+    const done = await read();
+    if (done.code !== 250)
+      throw new Error(`SMTP body rejected -> ${done.text.trim()}`);
+    await cmd(sock, read, "QUIT", [221]).catch(() => {});
+    sock.end();
+    return true;
+  } finally {
+    sock?.destroy();
   }
-
-  const read = makeReader(sock);
-  if (port === 465) await read(); // greeting on implicit-TLS socket
-  await cmd(sock, read, ehlo, [250]);
-  await cmd(sock, read, "AUTH LOGIN", [334]);
-  await cmd(sock, read, b64(user), [334]);
-  await cmd(sock, read, b64(pass), [235]);
-  await cmd(sock, read, `MAIL FROM:<${fromAddr}>`, [250]);
-  await cmd(sock, read, `RCPT TO:<${to}>`, [250, 251]);
-  await cmd(sock, read, "DATA", [354]);
-
-  const headers = [
-    `From: ${fromName} <${fromAddr}>`,
-    `To: <${to.replace(/[\r\n]/g, "")}>`,
-    `Subject: ${subject.replace(/[\r\n]/g, " ")}`,
-    `Date: ${new Date().toUTCString()}`,
-    `Message-ID: <${randomUUID()}@${domain}>`,
-    "MIME-Version: 1.0",
-    "Content-Type: text/html; charset=utf-8",
-    "Content-Transfer-Encoding: 8bit",
-  ].join("\r\n");
-  const body = html.replace(/\r?\n/g, "\r\n").replace(/\r\n\./g, "\r\n.."); // CRLF + dot-stuff
-  sock.write(headers + "\r\n\r\n" + body + "\r\n.\r\n");
-  const done = await read();
-  if (done.code !== 250)
-    throw new Error(`SMTP body rejected -> ${done.text.trim()}`);
-  await cmd(sock, read, "QUIT", [221]).catch(() => {});
-  sock.end();
 }
 
 /** Fire-and-forget wrapper: an email failure never breaks the caller's flow. */
-async function send(to: string, subject: string, html: string) {
+async function send(
+  to: string,
+  subject: string,
+  html: string,
+): Promise<boolean> {
   try {
-    await smtpSend(to, subject, html);
+    return await smtpSend(to, subject, html);
   } catch (e) {
     console.error(
       `[email] failed "${subject}" -> ${to}:`,
       (e as Error).message,
     );
+    return false;
   }
 }
 
@@ -173,11 +209,14 @@ function layout(opts: {
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
          style="margin:20px 0;border-top:1px solid #232838;border-bottom:1px solid #232838;">${rows}</table>`
     : "";
-  const cta = opts.cta
-    ? `<a href="${opts.cta.href}"
+  const safeHref =
+    opts.cta && /^https?:\/\//i.test(opts.cta.href) ? opts.cta.href : "";
+  const cta =
+    opts.cta && safeHref
+      ? `<a href="${esc(safeHref)}"
          style="display:inline-block;margin-top:8px;padding:11px 22px;background:${GOLD};
          color:#0B0D12;text-decoration:none;border-radius:8px;font-size:14px;font-weight:700;">${esc(opts.cta.label)}</a>`
-    : "";
+      : "";
   const note = opts.note
     ? `<p style="margin:20px 0 0;color:#5A6379;font-size:12px;line-height:1.6;">${esc(opts.note)}</p>`
     : "";
@@ -215,8 +254,12 @@ function layout(opts: {
 </body></html>`;
 }
 
-const money = (n: number) =>
-  `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const money = (n: number, market = "") => {
+  const isUsdt = /_USDT$/i.test(market);
+  const sym = isUsdt ? "$" : "₹";
+  const locale = isUsdt ? "en-US" : "en-IN";
+  return `${sym}${Number(n).toLocaleString(locale, { maximumFractionDigits: 2 })}`;
+};
 const first = (name?: string | null) => (name ? name.split(" ")[0] : "there");
 
 // ---------- typed senders ----------
@@ -349,8 +392,8 @@ export function sendTradeEmail(
         ["Side", t.side.toUpperCase()],
         ["Market", t.market],
         ["Quantity", String(t.qty)],
-        ["Price", money(t.price)],
-        ["Notional", money(t.notional)],
+        ["Price", money(t.price, t.market)],
+        ["Notional", money(t.notional, t.market)],
         ...(t.strategy ? ([["Strategy", t.strategy]] as Row[]) : []),
       ],
       cta: { label: "View dashboard", href: `${appUrl()}/dashboard` },

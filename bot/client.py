@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import time
 
 import requests
@@ -240,11 +241,13 @@ class Client:
         return self._markets
 
     def round_qty(self, pair: str, qty: float) -> float:
+        """Floor to pair precision so closing SELLs never round UP past wallet balance."""
         m = self.markets().get(pair)
         if not m:
             return qty
         prec = int(m.get("target_currency_precision", 8))
-        return round(qty, prec)
+        f = 10 ** prec
+        return math.floor(qty * f + 1e-9) / f
 
     def min_quantity(self, pair: str) -> float:
         m = self.markets().get(pair)

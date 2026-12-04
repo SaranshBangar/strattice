@@ -24,7 +24,8 @@ class RiskDecision:
 
 
 class RiskManager:
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, client=None):
+        self.client = client
         r = cfg["risk"]
         self.max_position_frac = float(r.get("max_position_frac", 1.0))
         self.max_total_capital_at_risk_frac = float(r.get("max_total_capital_at_risk_frac", 1.0))
@@ -82,19 +83,20 @@ class RiskManager:
             return RiskDecision(False, "KILL SWITCH active")
 
         s = audit.today_stats()
-        eq = sizing.equity()
-        free = sizing.free_balance()
+        eq = sizing.equity(self.client)
+        free = sizing.free_balance(self.client)
 
         # Runaway-bug circuit breaker: realized loss past a fraction of start-of-day equity.
+        # Entries only: protective exits (increasing=False) always pass so open stops can close.
         sod_equity = eq - s["realized_today"]
-        if sod_equity > 0 and s["realized_today"] <= -self.daily_loss_frac * sod_equity:
+        if increasing and sod_equity > 0 and s["realized_today"] <= -self.daily_loss_frac * sod_equity:
             return RiskDecision(False, f"DAILY_LOSS_LIMIT hit (realized {s['realized_today']:.2f})")
         # Drawdown circuit breaker (opt-in): peak-to-trough equity decline past a fraction
         # blocks NEW entries only - protective exits (increasing=False) always pass, so a
         # tripped breaker can still stop out of open risk. sizing.drawdown() also refreshes
         # the high-water-mark. Disabled when drawdown_kill_frac <= 0.
         if increasing and self.drawdown_kill_frac > 0:
-            dd = sizing.drawdown()
+            dd = sizing.drawdown(self.client)
             if dd >= self.drawdown_kill_frac:
                 return RiskDecision(
                     False,
@@ -119,9 +121,9 @@ class RiskManager:
                 return RiskDecision(
                     False, f"CONSECUTIVE_LOSS_HALT ({n} straight losses >= "
                            f"{self.max_consecutive_losses_halt}; manual review needed)")
-        if notional > self.max_position_frac * eq + _EPS:
+        if increasing and notional > self.max_position_frac * eq + _EPS:
             return RiskDecision(False, f"notional {notional:.2f} > MAX_POSITION {self.max_position_frac}*eq")
-        if s["capital_at_risk"] + new_exposure > self.max_total_capital_at_risk_frac * eq + _EPS:
+        if increasing and s["capital_at_risk"] + new_exposure > self.max_total_capital_at_risk_frac * eq + _EPS:
             return RiskDecision(
                 False,
                 f"capital_at_risk {s['capital_at_risk']:.2f}+{new_exposure:.2f} "

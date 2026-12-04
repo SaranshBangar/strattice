@@ -1,0 +1,31 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "",
+  "outputDirectory": "strattice/worker/public",
+  "ignoreCommand": "git diff HEAD^ HEAD --quiet -- bot/ strattice/worker/ config.yaml requirements.txt Dockerfile vercel.json",
+  "daemons": {
+    "supervisor": {
+      "root": ".",
+      "entrypoint": "Dockerfile",
+      "instances": {
+        "bom1": 1
+      },
+      "resources": {
+        "requests": {
+          "memory": "2Gi"
+        }
+      },
+      "terminationGracePeriodSeconds": 60,
+      "livenessProbe": {
+        "httpGet": {
+          "port": 8080,
+          "path": "/healthz"
+        },
+        "initialDelaySeconds": 15,
+        "periodSeconds": 30,
+        "timeoutSeconds": 3,
+        "failureThreshold": 3
+      }
+    }
+  }
+}

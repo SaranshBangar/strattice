@@ -31,6 +31,7 @@ function getLocalDb(): SqliteDb {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file) as SqliteDb;
   db.exec("pragma journal_mode = wal");
+  db.exec("pragma foreign_keys = on");
   // schema.sql is `create table if not exists` throughout, so re-applying is a no-op.
   const schema = path.join(process.cwd(), "..", "db", "schema.sql");
   if (fs.existsSync(schema)) db.exec(fs.readFileSync(schema, "utf8"));
@@ -67,7 +68,12 @@ export async function d1Query<T = Record<string, unknown>>(
     },
     body: JSON.stringify({ sql, params }),
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
+  if (!r.ok) {
+    const errText = await r.text().catch(() => "");
+    throw new Error(`D1 HTTP ${r.status}: ${errText.slice(0, 200)}`);
+  }
   const body = await r.json();
   if (!body.success)
     throw new Error("D1 error: " + JSON.stringify(body.errors));

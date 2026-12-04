@@ -1,17 +1,28 @@
 // Ensures web/lib/entitlements.ts matches worker/entitlements.py (tier caps + allowlists).
 // Run from strattice/web:  node scripts/check-entitlements.mjs
 import { execFileSync } from "node:child_process";
-import { TIERS } from "../lib/entitlements.ts";
+import { TIERS, ALL_TEMPLATES } from "../lib/entitlements.ts";
 
 const PY = `import sys;sys.path.insert(0,r'../worker');import entitlements,json
-out={k:{"price":t.price_inr,"trades":t.trades_per_day,"max_active":t.max_active,
-        "custom":t.custom,"allowed":sorted(t.allowed)} for k,t in entitlements.TIERS.items()}
+out={
+  "tiers": {k:{"price":t.price_inr,"trades":t.trades_per_day,"max_active":t.max_active,
+               "custom":t.custom,"allowed":sorted(t.allowed)} for k,t in entitlements.TIERS.items()},
+  "all_templates": sorted(entitlements.ALL_TEMPLATES)
+}
 print(json.dumps(out))`;
-const pyTiers = JSON.parse(
+const pyData = JSON.parse(
   execFileSync("python", ["-c", PY], { encoding: "utf8" }),
 );
+const pyTiers = pyData.tiers;
 
 let problems = 0;
+if (JSON.stringify([...ALL_TEMPLATES].sort()) !== JSON.stringify(pyData.all_templates)) {
+  console.error("ALL_TEMPLATES mismatch:", {
+    ts: [...ALL_TEMPLATES].sort(),
+    py: pyData.all_templates,
+  });
+  problems++;
+}
 for (const [name, p] of Object.entries(pyTiers)) {
   const t = TIERS[name];
   const eq =

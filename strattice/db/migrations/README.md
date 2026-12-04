@@ -27,11 +27,17 @@ tracked here so schema drift is visible and reviewable.
 
 ```bash
 # a single migration (from repo root)
-wrangler d1 execute coindcx --file strattice/db/migrations/0001_rate_limit.sql --remote
+wrangler d1 execute strattice --file strattice/db/migrations/0009_daemon_durability_and_billing.sql --remote
 ```
 
-| File                   | What                                                                   |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `0001_rate_limit.sql`  | `rateLimit` table for Better Auth's DB-backed limiter (see lib/auth.ts) |
-| `0002_perf_indexes.sql` | Indexes on `subscriptions.cashfree_sub_id`, `account.userId`, `session.userId`, `user_strategies(user_id, position)` |
-| `0008_exchange.sql`    | `exchange_credentials.exchange` (coindcx \| binance) - which venue the linked keys trade on |
+| File                                        | What                                                                                                         |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `0001_rate_limit.sql`                       | `rateLimit` table for Better Auth's DB-backed limiter (see lib/auth.ts)                                      |
+| `0002_perf_indexes.sql`                     | Indexes on `subscriptions.cashfree_sub_id`, `account.userId`, `session.userId`, `user_strategies`            |
+| `0003_strategy_weight.sql`                  | `user_strategies.weight` for capital split among enabled strategies                                          |
+| `0004_unrealized_pnl.sql`                   | `equity_snapshots.unrealized_pnl` for mark-to-market open P&L                                                |
+| `0005_supervisor_control.sql`               | `supervisor_control` singleton table for Admin start/stop/restart                                            |
+| `0006_stat_window.sql`                      | `notification_prefs.stat_window` for dashboard trend timeline                                                |
+| `0007_allow_shorting.sql`                   | `notification_prefs.allow_shorting` opt-in for short-capable templates                                       |
+| `0008_exchange.sql`                         | `exchange_credentials.exchange` (coindcx \| binance) - which venue the linked keys trade on                  |
+| `0009_daemon_durability_and_billing.sql`    | Daemon durability (`positions.peak_price/entry_ts`, `engine_meta`, `supervisor_lease`) + billing & indexes   |

@@ -30,20 +30,33 @@ export async function GET(req: Request) {
   if (!coin)
     return NextResponse.json({ error: "unknown coin" }, { status: 404 });
 
+  const ALLOWED_TYPES = new Set(["image/png", "image/webp", "image/jpeg"]);
+  const MAX_BYTES = 262_144;
+
   for (const url of coinLogoSources(coin)) {
     try {
       const r = await fetch(url, {
         next: { revalidate: 86_400 },
-        headers: { accept: "image/*" },
+        headers: { accept: "image/png,image/webp,image/jpeg" },
+        redirect: "error",
+        signal: AbortSignal.timeout(5_000),
       });
       if (!r.ok) continue; // try the next mirror
-      const type = r.headers.get("content-type") ?? "";
-      if (!type.startsWith("image/")) continue; // an HTML error page is not a logo
+      const rawType = (r.headers.get("content-type") ?? "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
+      if (!ALLOWED_TYPES.has(rawType)) continue; // block SVG/HTML/arbitrary payloads
+      const cl = Number(r.headers.get("content-length") ?? 0);
+      if (cl > MAX_BYTES) continue;
       const body = await r.arrayBuffer();
-      if (body.byteLength === 0) continue;
+      if (body.byteLength === 0 || body.byteLength > MAX_BYTES) continue;
       return new NextResponse(body, {
         headers: {
-          "content-type": type,
+          "content-type": rawType,
+          "content-security-policy": "default-src 'none'; sandbox",
+          "x-content-type-options": "nosniff",
+          "content-disposition": "inline",
           // Logos are effectively immutable; let browsers keep them for a day
           // and serve stale for a week while revalidating.
           "cache-control": "public, max-age=86400, stale-while-revalidate=604800",

@@ -31,13 +31,17 @@ import {
   marketFor,
   type Exchange,
 } from "@/lib/exchanges";
+import { rateLimit } from "@/lib/rate-limit";
 
 export async function saveCredentialsAction(formData: FormData) {
   const user = await getUser();
   if (!user) throw new Error("unauthorized");
   const apiKey = String(formData.get("apiKey") || "").trim();
   const secret = String(formData.get("secret") || "").trim();
-  const label = String(formData.get("label") || "default").trim();
+  const label = String(formData.get("label") || "default")
+    .replace(/[\x00-\x1f\x7f]/g, "")
+    .trim()
+    .slice(0, 64);
   const exchangeRaw = String(formData.get("exchange") || DEFAULT_EXCHANGE);
   if (!isExchange(exchangeRaw)) throw new Error("Choose CoinDCX or Binance.");
   const exchange: Exchange = exchangeRaw;
@@ -64,6 +68,15 @@ export async function saveCredentialsAction(formData: FormData) {
   if (switching || (!current.linked && exchange !== DEFAULT_EXCHANGE))
     await q.remapStrategyMarkets(user.id, exchange);
   await sendApiKeyEmail(user.email, label || "default", EXCHANGE_META[exchange].label);
+  revalidatePath("/account");
+  revalidatePath("/strategies");
+  revalidatePath("/dashboard");
+}
+
+export async function removeCredentialsAction() {
+  const userId = await requireUserId();
+  await q.setBotState(userId, { active: false, live: false });
+  await q.deleteCredentials(userId);
   revalidatePath("/account");
   revalidatePath("/strategies");
   revalidatePath("/dashboard");
@@ -142,6 +155,9 @@ function prepareStrategyInsert(
 /** Add one template across several coins, or several distinct template+market pairs,
  *  in a single call. Backs both the multi-coin add form and the "compare the
  *  strategies" cross-coin comparison, which each add several rows at once. */
+const MAX_TOTAL_STRATEGIES = 50;
+const MAX_HF_STRATEGIES = 2;
+
 export async function addStrategiesAction(
   items: { template: string; market: string; params?: string | null }[],
 ) {
@@ -158,7 +174,23 @@ export async function addStrategiesAction(
         'Enable "Allow short-capable strategies" in Settings before adding this template.',
       );
   }
-  const { exchange } = await q.credentialsLinked(userId);
+  const [{ exchange }, existing] = await Promise.all([
+    q.credentialsLinked(userId),
+    q.listStrategies(userId),
+  ]);
+  if (existing.length + items.length > MAX_TOTAL_STRATEGIES) {
+    throw new Error(
+      `You can keep up to ${MAX_TOTAL_STRATEGIES} strategies per account. Remove unused strategies first.`,
+    );
+  }
+  const hfCount =
+    existing.filter((r) => r.template === "hf_forecast").length +
+    items.filter((it) => String(it.template) === "hf_forecast").length;
+  if (hfCount > MAX_HF_STRATEGIES) {
+    throw new Error(
+      `You can run up to ${MAX_HF_STRATEGIES} Chronos forecast strategies at once.`,
+    );
+  }
   const prepared = items.map((it) =>
     prepareStrategyInsert(
       String(it.template),
@@ -166,14 +198,13 @@ export async function addStrategiesAction(
       it.params ?? null,
     ),
   );
-  for (const p of prepared)
-    await q.addStrategy(userId, p.template, p.market, p.params);
+  await q.addStrategiesBatch(userId, prepared);
   revalidatePath("/strategies");
 }
 
 export async function toggleStrategyAction(id: string, enabled: boolean) {
   const userId = await requireUserId();
-  await q.setStrategyEnabled(userId, id, enabled);
+  await q.setStrategyEnabled(userId, id, Boolean(enabled));
   revalidatePath("/strategies");
 }
 
@@ -187,11 +218,24 @@ export async function setStrategyWeightsAction(
   weights: Record<string, number>,
 ) {
   const userId = await requireUserId();
-  for (const w of Object.values(weights)) {
-    if (!Number.isFinite(w) || w <= 0)
-      throw new Error("Weights must be positive numbers");
+  if (!weights || typeof weights !== "object" || Array.isArray(weights)) {
+    throw new Error("Invalid weights payload");
   }
-  await q.setStrategyWeights(userId, weights);
+  const entries = Object.entries(weights);
+  if (entries.length === 0 || entries.length > 60) {
+    throw new Error("Too many strategy weights in one request");
+  }
+  const clean: Record<string, number> = {};
+  for (const [id, w] of entries) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      throw new Error("Invalid strategy id");
+    }
+    if (typeof w !== "number" || !Number.isFinite(w) || w < 0.01 || w > 1000) {
+      throw new Error("Weights must be finite numbers between 0.01 and 1000");
+    }
+    clean[id] = w;
+  }
+  await q.setStrategyWeights(userId, clean);
   revalidatePath("/strategies");
 }
 
@@ -205,14 +249,26 @@ export async function setBotAction(patch: {
   live?: boolean;
 }) {
   const userId = await requireUserId();
-  if (patch.live === true)
+  if (!patch || typeof patch !== "object") {
+    throw new Error("Invalid bot state patch.");
+  }
+  if (patch.live !== undefined && typeof patch.live !== "boolean") {
+    throw new Error("Invalid live flag.");
+  }
+  if (patch.active !== undefined && typeof patch.active !== "boolean") {
+    throw new Error("Invalid active flag.");
+  }
+  if (patch.live)
     throw new Error("Enabling live trading requires confirmation.");
-  if (patch.active === true) {
+  if (patch.active) {
     const creds = await q.credentialsLinked(userId);
     if (!creds.linked)
       throw new Error("Link your exchange API keys before turning the bot on.");
   }
-  await q.setBotState(userId, patch);
+  await q.setBotState(userId, {
+    ...(patch.active !== undefined ? { active: patch.active } : {}),
+    ...(patch.live !== undefined ? { live: false } : {}),
+  });
   revalidatePath("/account");
   revalidatePath("/dashboard");
 }
@@ -261,10 +317,13 @@ export async function saveTelegramNotificationsAction(
   chatId: string,
 ): Promise<{ ok: true; test: "sent" | "failed" | "unconfigured" }> {
   const userId = await requireUserId();
+  if (!rateLimit(`tg:${userId}`, 5, 3600_000)) {
+    throw new Error("Too many Telegram test requests. Wait a little before retrying.");
+  }
   const id = chatId.trim();
-  if (!/^-?\d{5,20}$/.test(id)) {
+  if (!/^\d{5,20}$/.test(id)) {
     throw new Error(
-      "Enter the numeric chat id from @userinfobot (digits only).",
+      "Enter your personal numeric chat id from @userinfobot (positive digits only).",
     );
   }
   await q.setNotificationPrefs(userId, {
@@ -338,14 +397,15 @@ export async function startSubscriptionAction(tier: string, phone: string) {
 
   const subscriptionId = `sub_${Date.now()}_${randomUUID().slice(0, 8)}`;
   const base = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+  // Persist checkout attempt BEFORE calling Cashfree so a fast webhook never races ahead.
+  await q.createPendingSubscription(user.id, subscriptionId, tier);
   const res = await createSubscription({
     subscriptionId,
+    userId: user.id,
     tier: tier as Exclude<TierName, "free">,
     customer: { name: user.name || user.email, email: user.email, phone },
     returnUrl: `${base}/billing?sub=${subscriptionId}`,
   });
-  // record pending locally; access is granted only when the webhook confirms payment.
-  await q.createPendingSubscription(user.id, subscriptionId, tier);
   return { sessionId: res.subscription_session_id, mode: cashfreeMode };
 }
 
@@ -362,7 +422,14 @@ export async function cancelSubscriptionAction() {
 // ---------- admin (owner-only) ----------
 export async function adminSetTierAction(userId: string, tier: string) {
   await requireAdmin();
-  if (!(tier in TIERS)) throw new Error("invalid tier");
+  if (!Object.hasOwn(TIERS, tier)) throw new Error("invalid tier");
+  const existing = await q.getSubscription(userId);
+  if (
+    existing?.cashfree_sub_id &&
+    (existing.status === "active" || existing.status === "past_due")
+  ) {
+    await cancelSubscription(existing.cashfree_sub_id);
+  }
   await q.adminSetTier(userId, tier);
   revalidatePath("/admin");
 }

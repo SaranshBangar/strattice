@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: strattice/web/package-lock.json
 
@@ -42,3 +42,4 @@ jobs:
       - run: npm run check:crypto
       - run: npm run check:entitlements
       - run: npm run check:webhook
+      - run: npm run build

@@ -102,7 +102,19 @@ def resolve_one(client: Client, row) -> tuple[str, str | None]:
                          notional=qty * price, realized_pnl=realized, tds=tds_paid,
                          response={"reconciled": f"filled on exchange ({status})"})
         if old_qty == 0 and new_qty > 0:
-            peak, entry_ts = price, 0
+            peak = price
+            entry_ts = 0
+            raw_ts = row["ts"] if "ts" in row.keys() else None
+            if raw_ts:
+                try:
+                    dt = datetime.fromisoformat(str(raw_ts).replace(" ", "T").replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    entry_ts = int(dt.timestamp() * 1000)
+                except ValueError:
+                    entry_ts = int(time.time() * 1000)
+            else:
+                entry_ts = int(time.time() * 1000)
         elif new_qty == 0:
             peak, entry_ts = 0.0, 0
         else:

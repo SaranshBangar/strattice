@@ -1,9 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession, signOut } from "@/lib/auth-client";
-import { isAdmin } from "@/lib/admin";
 import { useToast } from "@/components/Toast";
 
 const BASE_LINKS: [string, string][] = [
@@ -19,8 +18,29 @@ export function Nav() {
   const pathname = usePathname();
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  const [admin, setAdmin] = useState(false);
   const signedIn = !!data?.user;
-  const LINKS: [string, string][] = isAdmin(data?.user?.email)
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!signedIn) {
+      setAdmin(false);
+      return;
+    }
+    fetch("/api/admin-check", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { admin: false }))
+      .then((d: { admin?: boolean }) => {
+        if (!cancelled) setAdmin(Boolean(d?.admin));
+      })
+      .catch(() => {
+        if (!cancelled) setAdmin(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn, data?.user?.id]);
+
+  const LINKS: [string, string][] = admin
     ? [...BASE_LINKS, ["/admin", "Admin"]]
     : BASE_LINKS;
 

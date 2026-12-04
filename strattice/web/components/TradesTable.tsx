@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { Select } from "@/components/Select";
 import { CoinLogo } from "@/components/CoinLogo";
 import { strategyLabel } from "@/lib/strategies";
+import { csvCell } from "@/lib/csv";
 
 export interface Trade {
   strategy: string;
@@ -121,10 +122,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
         t.tds,
         t.dry_run ? "DRY_RUN" : "LIVE",
       ]
-        .map((v) => {
-          const s = String(v ?? "");
-          return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-        })
+        .map(csvCell)
         .join(","),
     );
     const blob = new Blob([[head.join(","), ...lines].join("\n")], {
