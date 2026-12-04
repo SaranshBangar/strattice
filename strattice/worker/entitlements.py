@@ -67,16 +67,26 @@ def resolve(tier: str) -> Tier:
     return TIERS.get((tier or "").lower(), TIERS["free"])
 
 
-def allowed_strategies(tier: str, requested: list[dict]) -> list[dict]:
+def allowed_strategies(
+    tier: str,
+    requested: list[dict],
+    *,
+    allow_shorting: bool = True,
+) -> list[dict]:
     """Filter+cap a user's requested strategies to what their tier permits.
 
     requested: [{template, market, params, enabled, ...}, ...] (desired state from the DB).
-    Drops templates not in the tier's allowlist, then trims the ENABLED set to max_active
-    (highest-priority = original order). Disabled rows are kept (exits still managed) but never
-    counted against the cap. Custom (non-stock-param) strategies require tier.custom.
+    Drops templates not in the tier's allowlist, enforces allow_shorting opt-in, then
+    trims the ENABLED set to max_active (highest-priority = original order). Disabled rows
+    are kept (exits still managed) but never counted against the cap. Custom
+    (non-stock-param) strategies require tier.custom.
     """
     t = resolve(tier)
-    out = [s for s in requested if s.get("template") in t.allowed]
+    out = [
+        s for s in requested
+        if s.get("template") in t.allowed
+        and (allow_shorting or s.get("template") not in SHORT_CAPABLE_TEMPLATES)
+    ]
     if not t.custom:
         # strip any param overrides for non-custom tiers -> they run stock template params only
         out = [{**s, "params": None} if s.get("params") else s for s in out]

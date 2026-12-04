@@ -5,23 +5,22 @@
 // Fans a fill out to the channels the user has enabled: email (default on) and/or
 // Telegram (opt-in with a saved chat id). The single-user bot path (email sent directly,
 // no userId) has no stored prefs, so it always emails, as before.
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import * as q from "@/lib/queries";
-import { sendTradeEmail } from "@/lib/email";
+import { isValidEmailAddress, sendTradeEmail } from "@/lib/email";
 import { sendTradeTelegram } from "@/lib/telegram";
+import { rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs"; // node:tls SMTP
 export const dynamic = "force-dynamic";
 
-// Constant-time shared-secret check: a plain !== leaks how many leading bytes
-// matched through response timing, which is exactly what lets a secret be
-// guessed byte by byte.
+// Constant-time shared-secret check hashed to fixed 32-byte digests so even
+// key-length differences cannot leak via timing.
 function keyMatches(supplied: string | null, expected: string): boolean {
   if (!supplied) return false;
-  const a = Buffer.from(supplied);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
+  const a = createHash("sha256").update(supplied).digest();
+  const b = createHash("sha256").update(expected).digest();
   return timingSafeEqual(a, b);
 }
 
@@ -38,46 +37,63 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "bad json" }, { status: 400 });
   }
 
-  const userId = String(b.userId || "");
-  const side = String(b.side || "");
-  const market = String(b.market || "");
-  if ((!userId && !b.email) || (side !== "buy" && side !== "sell") || !market) {
+  const userId = String(b.userId || "").trim();
+  const directEmail = String(b.email || "").trim();
+  const side = String(b.side || "").toLowerCase();
+  const market = String(b.market || "").trim().toUpperCase();
+  if (
+    (!userId && !directEmail) ||
+    (userId && !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) ||
+    (side !== "buy" && side !== "sell") ||
+    !/^[A-Z0-9_-]{3,24}$/.test(market)
+  ) {
     return NextResponse.json(
-      { error: "need userId or email, side (buy|sell), market" },
+      { error: "need valid userId or email, side (buy|sell), market" },
       { status: 400 },
     );
+  }
+
+  if (!rateLimit(`notify:${userId || directEmail}`, 60, 60_000)) {
+    return NextResponse.json({ error: "rate limited" }, { status: 429 });
+  }
+
+  const qty = Number(b.qty);
+  const price = Number(b.price);
+  const notional = Number(b.notional);
+  if (!Number.isFinite(qty) || !Number.isFinite(price) || !Number.isFinite(notional)) {
+    return NextResponse.json({ error: "invalid numeric trade fields" }, { status: 400 });
   }
 
   const trade = {
     side,
     market,
-    qty: Number(b.qty) || 0,
-    price: Number(b.price) || 0,
-    notional: Number(b.notional) || 0,
-    strategy: b.strategy ? String(b.strategy) : undefined,
+    qty,
+    price,
+    notional,
+    strategy: b.strategy ? String(b.strategy).slice(0, 64) : undefined,
     dryRun: Boolean(b.dryRun),
   };
 
-  // Direct-email path (single-user bot): no prefs to consult, just send.
-  if (!userId && b.email) {
-    await sendTradeEmail(String(b.email), trade);
-    return NextResponse.json({ ok: true, email: true });
+  // Direct-email path (single-user bot): no prefs to consult, just validate & send.
+  if (!userId && directEmail) {
+    if (!isValidEmailAddress(directEmail)) {
+      return NextResponse.json({ error: "invalid email" }, { status: 400 });
+    }
+    const emailOk = await sendTradeEmail(directEmail, trade);
+    return NextResponse.json({ ok: true, email: emailOk });
   }
 
   // Multi-user path: look up the user's contact + channel preferences in one query.
   const target = await q.getNotifyTarget(userId);
   if (!target) return NextResponse.json({ ok: true, ignored: "unknown user" });
 
-  const sent = { email: false, telegram: false };
-  const jobs: Promise<unknown>[] = [];
-  if (target.email_enabled && target.email) {
-    sent.email = true;
-    jobs.push(sendTradeEmail(target.email, trade));
-  }
-  if (target.telegram_enabled && target.telegram_chat_id) {
-    sent.telegram = true;
-    jobs.push(sendTradeTelegram(target.telegram_chat_id, trade));
-  }
-  await Promise.all(jobs);
-  return NextResponse.json({ ok: true, ...sent });
+  const [emailOk, tgRes] = await Promise.all([
+    target.email_enabled && target.email
+      ? sendTradeEmail(target.email, trade)
+      : Promise.resolve(false),
+    target.telegram_enabled && target.telegram_chat_id
+      ? sendTradeTelegram(target.telegram_chat_id, trade)
+      : Promise.resolve({ ok: false } as const),
+  ]);
+  return NextResponse.json({ ok: true, email: emailOk, telegram: tgRes.ok });
 }

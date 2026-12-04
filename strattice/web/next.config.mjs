@@ -12,7 +12,7 @@ const CSP = [
   "object-src 'none'",
   "frame-ancestors 'none'",
   "form-action 'self' https://accounts.google.com",
-  "frame-src 'self' https://accounts.google.com",
+  "frame-src 'self' https://accounts.google.com https://sdk.cashfree.com",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "style-src 'self' 'unsafe-inline'",
@@ -20,11 +20,11 @@ const CSP = [
   // script-src kills hydration locally (every client component dies silently). Production
   // bundles contain no eval and keep the strict policy.
   process.env.NODE_ENV === "development"
-    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
-    : "script-src 'self' 'unsafe-inline'",
-  // stream.binance.com uses port 9443 - a source without a port implies the scheme
-  // default (443) and would block the live-price WebSocket, so the port is explicit.
-  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 https://kv.better-auth.com https://dash.better-auth.com",
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://sdk.cashfree.com"
+    : "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com",
+  // stream.binance.com / data-stream.binance.vision use port 9443 - a source without a
+  // port implies the scheme default (443) and would block the live-price WebSocket.
+  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 wss://data-stream.binance.vision:9443 https://open.er-api.com https://api.cashfree.com https://sandbox.cashfree.com https://kv.better-auth.com https://dash.better-auth.com",
 ].join("; ");
 
 /** @type {import('next').NextConfig} */

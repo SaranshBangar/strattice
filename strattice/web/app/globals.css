@@ -4,6 +4,8 @@
 
 :root {
   color-scheme: dark;
+  --font-display: "Archivo";
+  --font-mono: "IBM Plex Mono";
 }
 
 body {

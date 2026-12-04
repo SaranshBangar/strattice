@@ -1,32 +1,33 @@
 """Multi-tenant supervisor: one `python -m bot.engine` subprocess per active user.
 
-Why subprocess-per-user (not N in-process engines): bot/config.py reads keys + the LIVE/DRY_RUN
-flag as MODULE GLOBALS at import. Separate processes give each user their own keys and live flag
-for free, and isolate crashes (one user's engine dying can't take down others). Per-user process
-isolation is also the natural scale-up path noted in RESEARCH.md.
+Reads desired state from Cloudflare D1 (via store.py), generates per-user config.yaml
+(via config_gen.py), hydrates/projects per-user SQLite state back to D1 (so ephemeral
+containers such as Vercel Daemons survive restarts/redeploys with zero position loss),
+and coordinates single-leader ownership via a D1 lease.
 
-Each cycle:
-  1. read active users (desired state) from Postgres
-  2. generate/refresh each user's config.yaml (tier caps + allowed strategies)
-  3. (re)spawn the engine subprocess when missing or its config/live flag changed
-  4. project each engine's SQLite -> Postgres read model + heartbeat
-  5. stop engines for users no longer active
-
-Run:  DATABASE_URL=... ENCRYPTION_MASTER_KEY=... python strattice/worker/supervisor.py
+Run:  CF_ACCOUNT_ID=... CF_D1_DATABASE_ID=... CF_API_TOKEN=... ENCRYPTION_MASTER_KEY=... python -u strattice/worker/supervisor.py
 """
 from __future__ import annotations
 
 import hashlib
+import http.server
+import json
 import os
+import re
+import shutil
+import signal
+import socket
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
+import requests
 import yaml
 from dotenv import load_dotenv
 
@@ -34,14 +35,40 @@ import config_gen
 import store
 
 REPO = Path(__file__).resolve().parents[2]   # strattice/worker -> strattice -> repo root
-sys.path.insert(0, str(REPO))  # so `bot.client` (repo-root package) is importable below
-from bot.client import ExchangeError, make_client  # noqa: E402  (needs sys.path fixup above)
+sys.path.insert(0, str(REPO))  # so `bot.*` (repo-root package) is importable below
+from bot.client import ExchangeError, make_client  # noqa: E402
+from bot.reliability import register_secrets, scrub  # noqa: E402
 
 USERS_DIR = REPO / "data" / "users"
 load_dotenv(REPO / "strattice" / ".env")
 load_dotenv(REPO / ".env")  # fall back to repo .env if present
-POLL = int(os.getenv("SUPERVISOR_POLL", "30"))
+POLL = max(10, int(os.getenv("SUPERVISOR_POLL", "60")))
+HEALTHZ_PORT = int(os.getenv("HEALTHZ_PORT", "8080"))
 _EXCHANGE_NAME = {"coindcx": "CoinDCX", "binance": "Binance"}
+_UID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_OWNER_ID = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+_SAFE_CHILD_ENV_KEYS = (
+    "PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ",
+    "PYTHONUTF8", "PYTHONIOENCODING", "PYTHONUNBUFFERED", "PYTHONPATH",
+    "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "SYSTEMROOT", "COMSPEC", "TEMP", "TMP", "WINDIR",
+)
+
+_shutdown = threading.Event()
+_last_loop_ok = time.monotonic()
+_holding_lease = False
+_seq_initialized = False
+
+
+def _validate_uid(uid: str) -> Path:
+    if not isinstance(uid, str) or not _UID_RE.match(uid):
+        raise ValueError(f"invalid user_id format: {uid!r}")
+    base = USERS_DIR.resolve()
+    target = (USERS_DIR / uid).resolve()
+    if not target.is_relative_to(base) or target == base:
+        raise ValueError(f"user_id escapes USERS_DIR: {uid!r}")
+    return target
 
 
 def cred_error_msg(exchange: str) -> str:
@@ -49,22 +76,20 @@ def cred_error_msg(exchange: str) -> str:
             "disabled - update them in Account to resume live trading.")
 
 
-def _starting_equity(exchange: str) -> float:
+def _starting_equity(exchange: str | None) -> float:
     """DRY_RUN paper-wallet baseline, in the exchange's quote currency (config_gen)."""
     return config_gen.EXCHANGE_PROFILE[config_gen.normalize_exchange(exchange)][
         "starting_equity"]
 
-_procs: dict[str, dict] = {}  # uid -> {"proc": Popen, "hash": str}
 
-# Crash-loop protection: an engine that keeps dying (bad market data, corrupt user DB,
-# a poisoned config) must not be respawned every 30s forever - that hammers the exchange
-# and buries real errors. Track recent unexpected exits per user; past the threshold,
-# hold the respawn for a growing backoff and surface the state via heartbeat.
-_CRASH_WINDOW = 600.0   # seconds: exits counted within this sliding window
-_CRASH_LIMIT = 5        # unexpected exits in the window before backing off
-_CRASH_BACKOFF0 = 120.0  # first hold; doubles per additional trip, capped below
+_procs: dict[str, dict] = {}  # uid -> {"proc": Popen, "hash": str, "live": bool, "held": bool}
+_live_clients: dict[tuple[str, str, str], object] = {}  # (uid, exchange, cred_fp) -> client
+
+_CRASH_WINDOW = 600.0
+_CRASH_LIMIT = 5
+_CRASH_BACKOFF0 = 120.0
 _CRASH_BACKOFF_MAX = 1800.0
-_crash: dict[str, dict] = {}  # uid -> {"exits": [monotonic..], "until": float, "backoff": float}
+_crash: dict[str, dict] = {}
 
 
 def _crash_note_exit(uid: str) -> None:
@@ -81,7 +106,6 @@ def _crash_note_exit(uid: str) -> None:
 
 
 def _crash_holding(uid: str) -> float:
-    """Seconds remaining on a crash-loop hold for this user (0 = clear to spawn)."""
     st = _crash.get(uid)
     if not st:
         return 0.0
@@ -89,14 +113,10 @@ def _crash_holding(uid: str) -> float:
 
 
 def _crash_reset(uid: str) -> None:
-    """A config change or deactivation clears the crash history (new state, new chances)."""
     _crash.pop(uid, None)
 
 
 def _harden_perms(user_dir: Path) -> None:
-    """Least-privilege on per-user state: the dir is 0700 and every file in it (config,
-    SQLite DB + WAL/SHM, log, KILL, alert spool) is 0600 - other local users can read
-    none of it. POSIX only; a no-op elsewhere and never fatal."""
     if os.name != "posix":
         return
     try:
@@ -109,8 +129,6 @@ def _harden_perms(user_dir: Path) -> None:
 
 
 def _check_env_perms() -> None:
-    """Warn once at startup if a .env holding master keys/API creds is readable by group
-    or other - the single most common way secrets leak on a shared VPS."""
     if os.name != "posix":
         return
     for p in (REPO / ".env", REPO / "strattice" / ".env"):
@@ -121,9 +139,7 @@ def _check_env_perms() -> None:
         except OSError:
             pass
 
-# requests.Session (used by store.D1) isn't documented as safe for concurrent use from
-# multiple threads (its cookie jar isn't), so the publish/heartbeat thread pool below gets
-# its own D1 client per worker thread instead of sharing the main reconcile loop's `conn`.
+
 _thread_local = threading.local()
 
 
@@ -136,69 +152,88 @@ def _thread_db() -> store.D1:
 
 
 def _kill_rel(uid: str) -> str:
-    return f"data/users/{uid}/KILL"  # ROOT-relative; risk.py joins onto config.ROOT
+    return f"data/users/{uid}/KILL"
 
 
-def _spawn(u: dict, cfg_path: Path, db: Path, log: Path,
-           suppress_start_alert: bool = False) -> subprocess.Popen:
-    env = os.environ.copy()
+def _build_child_env(u: dict, cfg_path: Path, db: Path, log: Path,
+                     suppress_start_alert: bool = False) -> dict[str, str]:
+    """Build a strict allowlisted child environment (never leaks supervisor secrets)."""
+    env: dict[str, str] = {}
+    for k in _SAFE_CHILD_ENV_KEYS:
+        val = os.environ.get(k)
+        if val is not None:
+            env[k] = val
+    env["BOT_NO_DOTENV"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
     env["CONFIG_PATH"] = str(cfg_path)
     env["BOT_DB_PATH"] = str(db)
     env["BOT_LOG_PATH"] = str(log)
-    # Keys go ONLY into the variables of the user's own exchange; the other venue's are
-    # scrubbed so a supervisor-level .env can never leak into a user's engine.
-    for k in ("COINDCX_API_KEY", "COINDCX_SECRET_KEY", "BINANCE_API_KEY",
-              "BINANCE_SECRET_KEY", "EXCHANGE"):
-        env.pop(k, None)
     prefix = "BINANCE" if u.get("exchange") == "binance" else "COINDCX"
     env[f"{prefix}_API_KEY"] = u["api_key"]
     env[f"{prefix}_SECRET_KEY"] = u["secret"]
-    # A config-only recycle (strategy add/remove/edit) must not fire a fresh "bot started"
-    # Telegram alert - the engine reads this flag and stays quiet on start. Genuine first
-    # starts and go-live transitions leave it unset so those still alert.
     if suppress_start_alert:
         env["BOT_SUPPRESS_START_ALERT"] = "1"
-    else:
-        env.pop("BOT_SUPPRESS_START_ALERT", None)
     if u["live"]:
         env["DRY_RUN"] = "false"
         env["LIVE_TRADING_CONFIRM"] = "I_UNDERSTAND_LIVE_TRADING"
     else:
         env["DRY_RUN"] = "true"
-        env.pop("LIVE_TRADING_CONFIRM", None)
+    return env
+
+
+def _spawn(u: dict, cfg_path: Path, db: Path, log: Path,
+           suppress_start_alert: bool = False) -> subprocess.Popen:
+    env = _build_child_env(u, cfg_path, db, log, suppress_start_alert=suppress_start_alert)
     return subprocess.Popen([sys.executable, "-m", "bot.engine"], cwd=str(REPO), env=env)
 
 
-def _stop(proc: subprocess.Popen) -> None:
+def _stop(proc: subprocess.Popen, deadline_s: float = 10.0) -> None:
     if proc.poll() is not None:
         return
     proc.terminate()
     try:
-        proc.wait(timeout=10)
+        proc.wait(timeout=max(0.1, deadline_s))
     except subprocess.TimeoutExpired:
         proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
 
-def _stop_all() -> None:
-    """Stop and forget every managed engine. Used on pause, restart, and shutdown."""
-    for uid in list(_procs):
-        _stop(_procs.pop(uid)["proc"])
+def _stop_all(grace_s: float = 15.0) -> None:
+    """Stop every managed engine in parallel so graceful shutdown fits Vercel's SIGTERM window."""
+    entries = [(_procs.pop(uid)["proc"]) for uid in list(_procs)]
+    running = [p for p in entries if p.poll() is None]
+    if not running:
+        return
+    for p in running:
+        try:
+            p.terminate()
+        except OSError:
+            pass
+    deadline = time.monotonic() + grace_s
+    for p in running:
+        rem = max(0.05, deadline - time.monotonic())
+        try:
+            p.wait(timeout=rem)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    for p in running:
+        if p.poll() is None:
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
 
 
-_price_clients: dict[str, object] = {}  # exchange -> public (keyless) client
-# Mark prices are cached for one poll cycle: many users hold the same few markets, and
-# the publish pool would otherwise fetch the same last close once per user per cycle.
+_price_clients: dict[str, object] = {}
 _PRICE_TTL = 20.0
 _price_cache: dict[tuple[str, str], tuple[float | None, float]] = {}
 _price_lock = threading.Lock()
 
 
 def _mark_price(pair: str, exchange: str = "coindcx") -> float | None:
-    """Last close for a market on the user's exchange, via the public (no-auth) candles
-    endpoint. None on any failure - callers must treat that position's unrealized P&L as
-    unknown, not zero. Positions store the bot's pair id (I-SOL_INR / B-SOL_USDT), which
-    both clients accept. A thin market can momentarily have no 1m bar, so fall back to a
-    coarser interval before giving up."""
     key = (exchange, pair)
     now = time.monotonic()
     with _price_lock:
@@ -216,18 +251,35 @@ def _mark_price(pair: str, exchange: str = "coindcx") -> float | None:
                 price = float(bars[-1]["close"])
                 break
         except Exception as e:
-            print(f"[supervisor] mark price fetch failed for {pair} @ {interval}: {e}",
+            print(f"[supervisor] mark price fetch failed for {pair} @ {interval}: {scrub(str(e))}",
                   file=sys.stderr)
     with _price_lock:
         _price_cache[key] = (price, time.monotonic())
     return price
 
 
+def _prefetch_mark_prices(items: list[tuple[str, Path, dict, str]]) -> None:
+    """Warm mark-price cache once per unique (exchange, market) on the main thread
+    before the publish pool runs, preventing concurrent Session races and request stampedes."""
+    pairs: set[tuple[str, str]] = set()
+    for _, db, u, _ in items:
+        if not db.exists():
+            continue
+        ex = u.get("exchange") or "coindcx"
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)
+            try:
+                for (mkt,) in con.execute("select distinct market from positions where qty != 0"):
+                    pairs.add((ex, mkt))
+            finally:
+                con.close()
+        except Exception:
+            pass
+    for ex, mkt in pairs:
+        _mark_price(mkt, ex)
+
+
 def _unrealized_pnl(pos: list[dict], exchange: str = "coindcx") -> float:
-    """Mark-to-market P&L on open positions (qty * (last price - avg cost)), summed across
-    positions. Skips a position (contributes 0) if its price can't be fetched, rather than
-    failing the whole publish over one flaky market. Logs any markets it couldn't price so a
-    silent 0 is distinguishable from a genuine flat P&L."""
     total = 0.0
     unpriced: list[str] = []
     for p in pos:
@@ -242,44 +294,50 @@ def _unrealized_pnl(pos: list[dict], exchange: str = "coindcx") -> float:
     return total
 
 
-def _live_book(u: dict, quote: str, car: float) -> tuple[float | None, str | None]:
-    """Real free balance + capital-at-risk for a LIVE user, mirroring bot/sizing.py's
-    equity(). (None, None) on a flaky exchange/network error, so callers can fall back
-    rather than fail the whole publish. (None, cred_error_msg(...)) when a 401/403 means the
-    keys themselves are the problem - callers must not paper over that with a fake
-    balance (see _project). Uses the user's own exchange (CoinDCX or Binance)."""
+def _live_client_for(u: dict, cred_fp: str):
+    ex = u.get("exchange") or "coindcx"
+    ckey = (u["user_id"], ex, cred_fp)
+    c = _live_clients.get(ckey)
+    if c is None:
+        # Prune stale clients for same user if keys or exchange changed
+        for old_k in [k for k in _live_clients if k[0] == u["user_id"]]:
+            old = _live_clients.pop(old_k, None)
+            http = getattr(old, "_http", None)
+            if http is not None:
+                try:
+                    http.close()
+                except Exception:
+                    pass
+        c = _live_clients[ckey] = make_client(ex, key=u["api_key"], secret=u["secret"])
+    return c
+
+
+def _live_book(u: dict, quote: str, car: float, cred_fp: str) -> tuple[float | None, str | None]:
     ex = u.get("exchange") or "coindcx"
     try:
-        client = make_client(ex, key=u["api_key"], secret=u["secret"])
+        client = _live_client_for(u, cred_fp)
         return client.free_balance(quote) + car, None
     except Exception as e:
-        print(f"[supervisor] live balance fetch failed for {u['user_id']}: {e}", file=sys.stderr)
-        cred_error = cred_error_msg(ex) if isinstance(e, ExchangeError) and \
-            str(e)[:3] in ("401", "403") else None
-        return None, cred_error
+        print(f"[supervisor] live balance fetch failed for {u['user_id'][:8]}: {scrub(str(e))}",
+              file=sys.stderr)
+        msg = str(e)
+        if isinstance(e, ExchangeError):
+            if msg.startswith(("401", "403")):
+                return None, cred_error_msg(ex)
+            if msg.startswith("451"):
+                return None, "Binance API geo-blocked from current server region — contact support."
+        return None, None
 
 
-def _project(db: Path, u: dict, quote: str) -> tuple[list[dict], list[dict], dict, str | None]:
-    """Read a user's engine SQLite (read-only) into (trades, positions, equity, cred_error).
-    Empty if absent. LIVE users get real exchange balance for equity; DRY_RUN keeps the fixed
-    paper baseline. cred_error is set when a LIVE user's own API keys are why their balance
-    can't be read - the equity dict still gets a number (so downstream code never sees a
-    hole), but it's the paper baseline, and callers must surface cred_error rather than
-    let that paper number pass as their real book equity.
-
-    "equity"/"free" are both the CASH-BASIS book figure (total minus the cost basis of whatever
-    is currently deployed in open positions) - this is what the dashboard shows as "Book equity",
-    so opening a trade visibly moves it. "unrealized_pnl" is the separate mark-to-market P&L on
-    open positions, via live pricing - added together they reconstruct true net worth without
-    needing the exchange app. This is purely a display projection; it does NOT feed
-    bot/sizing.py's own equity()/free_balance()/drawdown(), which the live engine and risk
-    breaker use and which intentionally stay mark-at-cost."""
+def _project(db: Path, u: dict, quote: str,
+             cred_fp: str) -> tuple[list[dict], list[dict], dict, dict[str, float] | None, str | None]:
+    """Read a user's engine SQLite (read-only) into (trades, positions, equity, meta, cred_error)."""
     live = bool(u.get("live"))
     if not db.exists():
-        book, cred_error = _live_book(u, quote, 0.0) if live else (None, None)
-        eq = book or _starting_equity(u.get("exchange"))
+        book, cred_error = _live_book(u, quote, 0.0, cred_fp) if live else (None, None)
+        eq = book if book is not None else _starting_equity(u.get("exchange"))
         return [], [], {"equity": eq, "free": eq, "unrealized_pnl": 0.0,
-                        "realized_today": 0.0, "trades_today": 0}, cred_error
+                        "realized_today": 0.0, "trades_today": 0}, None, cred_error
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
     con.row_factory = sqlite3.Row
     try:
@@ -294,7 +352,9 @@ def _project(db: Path, u: dict, quote: str) -> tuple[list[dict], list[dict], dic
             "pnl": o["realized_pnl"], "tds": o["tds"], "ts": o["ts"],
         } for o in orders]
         pos = [dict(p) for p in con.execute(
-            "select strategy,market,qty,avg_price from positions where qty != 0").fetchall()]
+            "select strategy,market,qty,avg_price,peak_price,entry_ts from positions where qty != 0"
+        ).fetchall()]
+        meta = {r["key"]: float(r["value"]) for r in con.execute("select key, value from meta")}
         total_realized = con.execute(
             "select coalesce(sum(realized_pnl),0) v from orders where status in ('placed','dry_run')"
         ).fetchone()["v"]
@@ -304,8 +364,8 @@ def _project(db: Path, u: dict, quote: str) -> tuple[list[dict], list[dict], dic
         today = con.execute(
             """select count(*) n, coalesce(sum(realized_pnl),0) p from orders
                where status in ('placed','dry_run') and substr(ts,1,10)=?""", (day,)).fetchone()
-        book, cred_error = _live_book(u, quote, car) if live else (None, None)
-        raw_equity = book or (_starting_equity(u.get("exchange")) + total_realized)
+        book, cred_error = _live_book(u, quote, car, cred_fp) if live else (None, None)
+        raw_equity = book if book is not None else (_starting_equity(u.get("exchange")) + total_realized)
         book_equity = raw_equity - car
         equity = {"equity": book_equity, "free": book_equity,
                   "unrealized_pnl": _unrealized_pnl(pos, u.get("exchange") or "coindcx"),
@@ -314,73 +374,115 @@ def _project(db: Path, u: dict, quote: str) -> tuple[list[dict], list[dict], dic
             print(f"[supervisor] {u['user_id'][:8]} book_equity={book_equity:.2f} "
                   f"unrealized={equity['unrealized_pnl']:.2f} car={car:.2f} "
                   f"positions={[p['market'] for p in pos]}", file=sys.stderr)
-        return trades, [{"strategy": p["strategy"], "market": p["market"],
-                         "qty": p["qty"], "avg_price": p["avg_price"]} for p in pos], equity, cred_error
+        return trades, [{
+            "strategy": p["strategy"], "market": p["market"],
+            "qty": p["qty"], "avg_price": p["avg_price"],
+            "peak_price": float(p.get("peak_price") or p["avg_price"]),
+            "entry_ts": int(p.get("entry_ts") or 0),
+        } for p in pos], equity, meta, cred_error
     finally:
         con.close()
 
 
-def _publish_one(uid: str, db: Path, u: dict, quote: str) -> tuple[str, Exception | None]:
-    """Pure I/O (SQLite read-only + D1 REST, plus a signed balance call for LIVE users) with
-    no shared mutable state per user - runs in the reconcile thread pool. `_procs[uid]` is only
-    ever READ here; every write to `_procs` happens on the main thread before/after the pool
-    runs, never concurrently with it."""
+def _publish_one(uid: str, db: Path, u: dict, quote: str, cred_fp: str) -> tuple[str, Exception | None]:
     try:
         db_client = _thread_db()
-        trades, positions, equity, cred_error = _project(db, u, quote)
-        store.publish(db_client, uid, trades, positions, equity)
-        entry = _procs[uid]
-        rc = entry["proc"].poll()
-        # An exited engine is the more urgent problem; a credential error only shows once
-        # the engine is confirmed still running.
-        if rc is not None and entry.get("held"):
+        trades, positions, equity, meta, cred_error = _project(db, u, quote, cred_fp)
+        store.publish(db_client, uid, trades, positions, equity, meta=meta)
+        entry = _procs.get(uid)
+        rc = entry["proc"].poll() if entry else None
+        if entry and rc is not None and entry.get("held"):
             hold = _crash_holding(uid)
             err = (f"engine crash-looping (rc={rc}); respawn held for ~{hold:.0f}s "
                    "- check the bot log")
-        elif rc is not None:
+        elif entry and rc is not None:
             err = f"engine exited rc={rc}"
         else:
             err = cred_error
         store.heartbeat(db_client, uid, err)
         return uid, None
-    except Exception as e:  # projection/publish must not kill the loop or the pool
+    except Exception as e:
         return uid, e
 
 
+_last_publish_args: list[tuple[str, Path, dict, str, str]] = []
+_pool: ThreadPoolExecutor | None = None
+
+
+def _get_pool() -> ThreadPoolExecutor:
+    global _pool
+    if _pool is None:
+        _pool = ThreadPoolExecutor(max_workers=8)
+    return _pool
+
+
+def _flush_publish(conn, items: list[tuple[str, Path, dict, str, str]]) -> None:
+    if not items:
+        return
+    _prefetch_mark_prices(items)
+    pool = _get_pool()
+    futures = [pool.submit(_publish_one, uid, db, u, quote, cred_fp)
+               for uid, db, u, quote, cred_fp in items]
+    for fut in as_completed(futures):
+        uid, err = fut.result()
+        if err is not None:
+            print(f"[supervisor] publish error for {uid[:8]}: {scrub(str(err))}", file=sys.stderr)
+            try:
+                store.heartbeat(conn, uid, "Sync error — retrying on next poll.")
+            except Exception:
+                pass
+
+
 def _reconcile(conn) -> None:
+    global _last_publish_args
     users = store.active_users(conn)
     desired = set()
-    to_publish: list[tuple[str, Path, dict, str]] = []
+    to_publish: list[tuple[str, Path, dict, str, str]] = []
     for u in users:
         uid = u["user_id"]
+        try:
+            d = _validate_uid(uid)
+        except ValueError as e:
+            print(f"[supervisor] skipping unsafe user_id: {e}", file=sys.stderr)
+            continue
         desired.add(uid)
-        d = USERS_DIR / uid
-        cfg = config_gen.build_config(u["tier"], u["strategies"], kill_switch_file=_kill_rel(uid),
-                                      exchange=u.get("exchange"))
+        cfg = config_gen.build_config(
+            u["tier"],
+            u["strategies"],
+            kill_switch_file=_kill_rel(uid),
+            exchange=u.get("exchange"),
+            allow_shorting=bool(u.get("allow_shorting", True)),
+        )
         cfg_path, db, log = d / "config.yaml", d / "bot.db", d / "bot.log"
-        # Dumped once and reused for both the write and the change-hash (previously dumped twice).
         dumped = yaml.safe_dump(cfg, sort_keys=False)
         config_gen.write_config(cfg_path, cfg, dumped)
-        h = hashlib.sha256((dumped + str(u["live"])).encode()).hexdigest()
+        cred_fp = hashlib.sha256(f"{u['api_key']}:{u['secret']}".encode()).hexdigest()
+        h = hashlib.sha256((dumped + str(u["live"]) + cred_fp).encode()).hexdigest()
+
+        # Ephemeral-disk durability: restore bot.db from D1 BEFORE spawning engine.
+        if not db.exists():
+            try:
+                store.hydrate_user_db(conn, uid, db)
+            except Exception as e:
+                print(f"[supervisor] hydration failed for {uid[:8]}: {scrub(str(e))}", file=sys.stderr)
+                continue
+        else:
+            store.mark_user_ready(uid)
 
         cur = _procs.get(uid)
         alive = bool(cur) and cur["proc"].poll() is None
         changed = bool(cur) and cur["hash"] != h
         if changed:
-            _crash_reset(uid)  # new config = new state; crash history no longer applies
+            _crash_reset(uid)
         if not alive or changed:
             respawn = True
             if cur and not alive and not changed:
-                # Unexpected exit with an unchanged config -> crash-loop accounting.
                 if _crash_holding(uid) > 0:
-                    respawn = False  # still in backoff: leave the dead entry, don't count again
+                    respawn = False
                 else:
                     _crash_note_exit(uid)
                     respawn = _crash_holding(uid) == 0
             if respawn:
-                # Quiet the start alert only when a still-running engine is recycled for a pure
-                # config/strategy change (same live flag). A first start, a crash restart, or a
-                # go-live/go-paper transition all still alert.
                 config_only = bool(cur) and alive and cur.get("live") == u["live"]
                 if cur:
                     _stop(cur["proc"])
@@ -395,43 +497,43 @@ def _reconcile(conn) -> None:
             else:
                 cur["held"] = True
 
-        _harden_perms(d)  # per-user dir 0700, config/db/log/spool files 0600
-        to_publish.append((uid, db, u, cfg["quote_currency"]))
+        _harden_perms(d)
+        to_publish.append((uid, db, u, cfg["quote_currency"], cred_fp))
 
-    # Project + publish + heartbeat are the I/O-bound part of the cycle (one SQLite read plus
-    # a handful of D1 REST round trips per user) and don't touch _procs/_spawn/_stop, so they
-    # run concurrently across users instead of serially - this is what keeps one poll cycle's
-    # duration from growing linearly with the active-user count.
-    if to_publish:
-        with ThreadPoolExecutor(max_workers=min(8, len(to_publish))) as pool:
-            futures = [pool.submit(_publish_one, uid, db, u, quote) for uid, db, u, quote in to_publish]
-            for fut in as_completed(futures):
-                uid, err = fut.result()
-                if err is not None:
-                    try:
-                        store.heartbeat(conn, uid, f"publish error: {err}")
-                    except Exception:  # one user's D1 error must not affect the others
-                        pass
+    _last_publish_args = to_publish
+    _flush_publish(conn, to_publish)
 
     for uid in list(_procs):
         if uid not in desired:
             _stop(_procs.pop(uid)["proc"])
             _crash_reset(uid)
+            store.reset_user_cache(uid)
+            for k in [k for k in _live_clients if k[0] == uid]:
+                _live_clients.pop(k, None)
             print(f"[supervisor] stopped engine for {uid} (deactivated)")
 
+    # Purge local ephemeral state if any user directory belongs to a deleted user.
+    if USERS_DIR.exists():
+        try:
+            existing_rows = conn.query("select id from user")
+            all_user_ids = {r["id"] for r in existing_rows}
+            for entry in USERS_DIR.iterdir():
+                if entry.is_dir() and entry.name not in all_user_ids:
+                    shutil.rmtree(entry, ignore_errors=True)
+                    print(f"[supervisor] purged deleted user dir {entry.name[:8]}")
+        except Exception:
+            pass
 
-_applied_restart_seq = 0  # last restart_seq acted on; survives across cycles, resets on process restart
+
+_applied_restart_seq = 0
 
 
 def _tick(conn) -> None:
-    """One control-aware poll: obey the admin console's desired regime, then publish status.
-
-    'paused' stops every engine but keeps the loop alive, so a later 'running' (or restart)
-    written to D1 resumes trading without touching the process. A restart is a bumped
-    restart_seq: recycle all engines (they respawn in the same _reconcile) and record the
-    seq so we don't loop on it."""
-    global _applied_restart_seq
+    global _applied_restart_seq, _seq_initialized
     control = store.read_control(conn)
+    if not _seq_initialized:
+        _applied_restart_seq = control["applied_restart_seq"]
+        _seq_initialized = True
     if control["desired_state"] == "paused":
         if _procs:
             _stop_all()
@@ -443,23 +545,107 @@ def _tick(conn) -> None:
         _applied_restart_seq = control["restart_seq"]
         print(f"[supervisor] restart requested (seq={_applied_restart_seq}) - recycling all engines")
     _reconcile(conn)
-    store.write_status(conn, "running", len(_procs), _applied_restart_seq)
+    live_engines = sum(1 for e in _procs.values() if e["proc"].poll() is None)
+    store.write_status(conn, "running", live_engines, _applied_restart_seq)
+
+
+def _start_healthz() -> http.server.ThreadingHTTPServer:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path != "/healthz":
+                self.send_response(404)
+                self.end_headers()
+                return
+            age = time.monotonic() - _last_loop_ok
+            max_age = max(240.0, POLL * 4.0)
+            healthy = age < max_age and not _shutdown.is_set()
+            body = json.dumps({
+                "ok": healthy,
+                "age_s": round(age, 1),
+                "lease": _holding_lease,
+                "engines": sum(1 for e in _procs.values() if e["proc"].poll() is None),
+            }).encode()
+            self.send_response(200 if healthy else 503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", HEALTHZ_PORT), Handler)
+    t = threading.Thread(target=srv.serve_forever, name="healthz", daemon=True)
+    t.start()
+    return srv
+
+
+def _check_binance_geo() -> None:
+    try:
+        r = requests.get("https://api.binance.com/api/v3/time", timeout=5)
+        if r.status_code == 451:
+            print("[supervisor] WARNING: Binance api.binance.com returned HTTP 451 (geo-blocked "
+                  "in this region). Live Binance orders will fail; move daemon region.",
+                  file=sys.stderr)
+        else:
+            print(f"[supervisor] Binance connectivity check: HTTP {r.status_code}")
+    except Exception as e:
+        print(f"[supervisor] Binance connectivity check error: {e}", file=sys.stderr)
 
 
 def main() -> None:
+    global _last_loop_ok, _holding_lease
+    if os.name == "posix":
+        os.umask(0o077)
+    register_secrets(
+        os.getenv("CF_API_TOKEN", ""),
+        os.getenv("ENCRYPTION_MASTER_KEY", ""),
+        os.getenv("ENCRYPTION_MASTER_KEY_PREVIOUS", ""),
+        os.getenv("INTERNAL_API_KEY", ""),
+    )
     _check_env_perms()
+    signal.signal(signal.SIGTERM, lambda *_: _shutdown.set())
+    signal.signal(signal.SIGINT, lambda *_: _shutdown.set())
+
     conn = store.connect()
-    print(f"[supervisor] up. polling every {POLL}s. users dir: {USERS_DIR}")
+    srv = _start_healthz()
+    print(f"[supervisor] up (owner={_OWNER_ID}). polling every {POLL}s. users dir: {USERS_DIR}")
+    _check_binance_geo()
+
     try:
-        while True:
+        while not _shutdown.is_set():
+            _last_loop_ok = time.monotonic()
             try:
+                if not store.acquire_lease(conn, _OWNER_ID, ttl_s=max(120, POLL * 3)):
+                    if _holding_lease:
+                        print("[supervisor] lost leader lease - stopping engines", file=sys.stderr)
+                        _stop_all()
+                        _holding_lease = False
+                    else:
+                        print("[supervisor] standby: waiting for leader lease during rollout")
+                    _shutdown.wait(3.0)
+                    continue
+                _holding_lease = True
                 _tick(conn)
-            except Exception as e:  # DB blip etc. — log and keep going
-                print(f"[supervisor] reconcile error: {e}", file=sys.stderr)
-            time.sleep(POLL)
-    except KeyboardInterrupt:
-        print("\n[supervisor] shutting down, stopping engines...")
+            except Exception as e:
+                print(f"[supervisor] reconcile error: {scrub(str(e))}", file=sys.stderr)
+            _last_loop_ok = time.monotonic()
+            _shutdown.wait(POLL)
+    finally:
+        print("[supervisor] shutting down gracefully...")
         _stop_all()
+        if _holding_lease and _last_publish_args:
+            try:
+                _flush_publish(conn, _last_publish_args)
+            except Exception as e:
+                print(f"[supervisor] final flush error: {scrub(str(e))}", file=sys.stderr)
+        if _holding_lease:
+            store.release_lease(conn, _OWNER_ID)
+        if _pool is not None:
+            _pool.shutdown(wait=False)
+        conn.close()
+        srv.shutdown()
+        print("[supervisor] shutdown complete.")
 
 
 if __name__ == "__main__":

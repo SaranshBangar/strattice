@@ -17,23 +17,61 @@ export interface SubRow {
   status: string;
   period_end: number | null;
   cashfree_sub_id: string | null;
+  last_event_ts?: number | null;
 }
 
 export async function getSubscription(userId: string): Promise<SubRow | null> {
-  return d1First<SubRow>(
-    "select tier, status, period_end, cashfree_sub_id from subscriptions where user_id = ?",
-    [userId],
-  );
+  try {
+    return await d1First<SubRow>(
+      "select tier, status, period_end, cashfree_sub_id, last_event_ts from subscriptions where user_id = ?",
+      [userId],
+    );
+  } catch (e) {
+    if (!String(e).includes("no such column: last_event_ts")) throw e;
+    try {
+      await d1Query(
+        "alter table subscriptions add column last_event_ts integer not null default 0",
+      );
+    } catch (e2) {
+      if (!String(e2).includes("duplicate column")) throw e2;
+    }
+    return d1First<SubRow>(
+      "select tier, status, period_end, cashfree_sub_id, last_event_ts from subscriptions where user_id = ?",
+      [userId],
+    );
+  }
 }
 
-/** Entitled while period hasn't ended and the sub isn't dead. 'cancelled' keeps access until
- *  period_end (grace), 'past_due'/'expired' do not. No row -> free. */
+/** Entitled while period hasn't ended and the sub isn't expired. Both 'cancelled' and
+ *  'past_due' keep access until period_end (grace). No row -> free. */
 export async function effectiveTier(userId: string): Promise<Tier> {
   const row = await getSubscription(userId);
   if (!row) return resolveTier("free");
   const live = row.period_end != null && row.period_end > Date.now() / 1000;
-  const ok = live && (row.status === "active" || row.status === "cancelled");
+  const ok =
+    live &&
+    (row.status === "active" ||
+      row.status === "cancelled" ||
+      row.status === "past_due");
   return resolveTier(ok ? row.tier : "free");
+}
+
+const CHECKOUTS_DDL = `create table if not exists subscription_checkouts (
+  cashfree_sub_id text primary key,
+  user_id         text not null references user(id) on delete cascade,
+  tier            text not null,
+  status          text not null default 'pending',
+  created_at      text not null default (datetime('now'))
+)`;
+
+async function withCheckoutsTable<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!String(e).includes("no such table: subscription_checkouts")) throw e;
+    await d1Query(CHECKOUTS_DDL);
+    return fn();
+  }
 }
 
 export async function createPendingSubscription(
@@ -41,12 +79,38 @@ export async function createPendingSubscription(
   cashfreeSubId: string,
   tier: string,
 ) {
-  await d1Query(
-    `insert into subscriptions(user_id, tier, status, cashfree_sub_id, period_end, updated_at)
-     values (?,?, 'pending', ?, null, datetime('now'))
-     on conflict(user_id) do update set tier=excluded.tier, status='pending',
-       cashfree_sub_id=excluded.cashfree_sub_id, updated_at=datetime('now')`,
-    [userId, tier, cashfreeSubId],
+  // Store checkout attempts separately so an abandoned upgrade never clobbers the
+  // user's active paid subscription row or loses their old cashfree_sub_id.
+  await withCheckoutsTable(() =>
+    d1Query(
+      `insert into subscription_checkouts(cashfree_sub_id, user_id, tier, status)
+       values (?,?,?, 'pending')
+       on conflict(cashfree_sub_id) do update set status='pending'`,
+      [cashfreeSubId, userId, tier],
+    ),
+  );
+}
+
+export async function markCheckoutStatus(
+  cashfreeSubId: string,
+  status: string,
+) {
+  await withCheckoutsTable(() =>
+    d1Query(
+      "update subscription_checkouts set status = ? where cashfree_sub_id = ?",
+      [status, cashfreeSubId],
+    ),
+  );
+}
+
+export async function getCheckoutByCashfreeSub(
+  cashfreeSubId: string,
+): Promise<{ user_id: string; tier: string; status: string } | null> {
+  return withCheckoutsTable(() =>
+    d1First<{ user_id: string; tier: string; status: string }>(
+      "select user_id, tier, status from subscription_checkouts where cashfree_sub_id = ?",
+      [cashfreeSubId],
+    ),
   );
 }
 
@@ -102,28 +166,38 @@ const STAT_WINDOW_DDL = `alter table notification_prefs add column stat_window t
 const ALLOW_SHORTING_DDL = `alter table notification_prefs add column allow_shorting integer not null default 0`;
 
 async function withPrefsTable<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (e) {
-    const msg = String(e);
-    if (msg.includes("no such table: notification_prefs")) {
-      await d1Query(PREFS_DDL);
-      return fn();
+  const ignoreDup = async (ddl: string) => {
+    try {
+      await d1Query(ddl);
+    } catch (e2) {
+      if (!String(e2).includes("duplicate column")) throw e2;
     }
-    if (msg.includes("no such column: currency")) {
-      await d1Query(CURRENCY_DDL);
-      return fn();
+  };
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes("no such table: notification_prefs")) {
+        await d1Query(PREFS_DDL);
+        continue;
+      }
+      if (msg.includes("no such column: currency")) {
+        await ignoreDup(CURRENCY_DDL);
+        continue;
+      }
+      if (msg.includes("no such column: stat_window")) {
+        await ignoreDup(STAT_WINDOW_DDL);
+        continue;
+      }
+      if (msg.includes("no such column: allow_shorting")) {
+        await ignoreDup(ALLOW_SHORTING_DDL);
+        continue;
+      }
+      throw e;
     }
-    if (msg.includes("no such column: stat_window")) {
-      await d1Query(STAT_WINDOW_DDL);
-      return fn();
-    }
-    if (msg.includes("no such column: allow_shorting")) {
-      await d1Query(ALLOW_SHORTING_DDL);
-      return fn();
-    }
-    throw e;
   }
+  return fn();
 }
 
 /** A user's notification settings. No row => email on, telegram off (existing users keep emails). */
@@ -264,41 +338,98 @@ export async function userIdByCashfreeSub(
     "select user_id from subscriptions where cashfree_sub_id = ?",
     [cashfreeSubId],
   );
-  return row?.user_id ?? null;
+  if (row?.user_id) return row.user_id;
+  const co = await getCheckoutByCashfreeSub(cashfreeSubId);
+  return co?.user_id ?? null;
+}
+
+export async function activateSubscriptionFromWebhook(args: {
+  userId: string;
+  cashfreeSubId: string;
+  tier: string;
+  periodEndUnix: number;
+  eventTs: number;
+}) {
+  await d1Query(
+    `insert into subscriptions(user_id, tier, status, cashfree_sub_id, period_end, last_event_ts, updated_at)
+     values (?,?, 'active', ?, ?, ?, datetime('now'))
+     on conflict(user_id) do update set
+       tier=excluded.tier,
+       status='active',
+       cashfree_sub_id=excluded.cashfree_sub_id,
+       period_end=excluded.period_end,
+       last_event_ts=max(coalesce(subscriptions.last_event_ts, 0), excluded.last_event_ts),
+       updated_at=datetime('now')`,
+    [args.userId, args.tier, args.cashfreeSubId, args.periodEndUnix, args.eventTs],
+  );
+  await markCheckoutStatus(args.cashfreeSubId, "active");
 }
 
 export async function setSubscriptionStatus(
   cashfreeSubId: string,
   status: string,
   periodEndUnix?: number | null,
+  eventTs?: number,
 ) {
   if (periodEndUnix === undefined) {
     await d1Query(
-      "update subscriptions set status=?, updated_at=datetime('now') where cashfree_sub_id=?",
-      [status, cashfreeSubId],
+      "update subscriptions set status=?, last_event_ts=max(coalesce(last_event_ts,0), ?), updated_at=datetime('now') where cashfree_sub_id=?",
+      [status, eventTs ?? 0, cashfreeSubId],
     );
   } else {
     await d1Query(
-      "update subscriptions set status=?, period_end=?, updated_at=datetime('now') where cashfree_sub_id=?",
-      [status, periodEndUnix, cashfreeSubId],
+      "update subscriptions set status=?, period_end=?, last_event_ts=max(coalesce(last_event_ts,0), ?), updated_at=datetime('now') where cashfree_sub_id=?",
+      [status, periodEndUnix, eventTs ?? 0, cashfreeSubId],
     );
   }
 }
 
-/** Idempotency guard for webhooks. True if this is the first time we've seen the event. */
-export async function recordBillingEvent(
+async function withBillingProcessedCol<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!String(e).includes("no such column: processed_at")) throw e;
+    try {
+      await d1Query("alter table billing_events add column processed_at text");
+    } catch (e2) {
+      if (!String(e2).includes("duplicate column")) throw e2;
+    }
+    return fn();
+  }
+}
+
+/** Idempotency guard for webhooks. Inserts on first sight (processed_at NULL), returns
+ *  true if this event still needs processing (new OR previously failed before commit). */
+export async function beginBillingEvent(
   eventId: string,
   userId: string | null,
   type: string,
   raw: string,
 ): Promise<boolean> {
-  const { randomUUID } = await import("crypto");
-  const rows = await d1Query(
-    `insert into billing_events(id, user_id, cashfree_event_id, type, raw)
-     values (?,?,?,?,?) on conflict(cashfree_event_id) do nothing returning id`,
-    [randomUUID(), userId, eventId, type, raw],
+  return withBillingProcessedCol(async () => {
+    const existing = await d1First<{ processed_at: string | null }>(
+      "select processed_at from billing_events where cashfree_event_id = ?",
+      [eventId],
+    );
+    if (existing) {
+      return existing.processed_at === null;
+    }
+    await d1Query(
+      `insert into billing_events(id, user_id, cashfree_event_id, type, raw, processed_at)
+       values (?,?,?,?,?, null) on conflict(cashfree_event_id) do nothing`,
+      [randomUUID(), userId, eventId, type, raw],
+    );
+    return true;
+  });
+}
+
+export async function markBillingEventProcessed(eventId: string): Promise<void> {
+  await withBillingProcessedCol(() =>
+    d1Query(
+      "update billing_events set processed_at = datetime('now') where cashfree_event_id = ?",
+      [eventId],
+    ),
   );
-  return rows.length > 0;
 }
 
 // ---------- credentials ----------
@@ -355,6 +486,10 @@ export async function saveCredentials(
   );
 }
 
+export async function deleteCredentials(userId: string) {
+  await d1Query("delete from exchange_credentials where user_id = ?", [userId]);
+}
+
 /** Re-spell every saved strategy market for a new exchange after an exchange switch
  *  (I-BTC_INR <-> B-BTC_USDT), so the picker, dashboard and engine all agree. */
 export async function remapStrategyMarkets(userId: string, exchange: Exchange) {
@@ -383,10 +518,28 @@ export interface StrategyRow {
   position: number;
   weight: number;
 }
+async function withWeightColumn<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!String(e).includes("no such column: weight")) throw e;
+    try {
+      await d1Query(
+        "alter table user_strategies add column weight real not null default 1.0",
+      );
+    } catch (e2) {
+      if (!String(e2).includes("duplicate column")) throw e2;
+    }
+    return fn();
+  }
+}
+
 export async function listStrategies(userId: string): Promise<StrategyRow[]> {
-  return d1Query<StrategyRow>(
-    "select id, template, market, params, enabled, position, weight from user_strategies where user_id = ? order by position",
-    [userId],
+  return withWeightColumn(() =>
+    d1Query<StrategyRow>(
+      "select id, template, market, params, enabled, position, weight from user_strategies where user_id = ? order by position",
+      [userId],
+    ),
   );
 }
 
@@ -402,15 +555,59 @@ export async function addStrategy(
   ]);
   if (!isAllowed(tier, template))
     throw new Error(`${template} not allowed on the ${tier.name} plan`);
+  if ((template === "custom" || params != null) && !tier.custom) {
+    throw new Error(
+      `Custom parameters are not available on the ${tier.name} plan`,
+    );
+  }
   const enabledCount = rows.filter((r) => r.enabled).length;
   // new strategies start enabled only if there's room under the cap; else added disabled.
   const enabled =
     tier.maxActive === null || enabledCount < tier.maxActive ? 1 : 0;
-  const pos = rows.length;
+  const maxPos = rows.reduce((m, r) => Math.max(m, r.position), -1);
+  const pos = maxPos + 1;
   await d1Query(
     "insert into user_strategies(id,user_id,template,market,enabled,position,params) values (?,?,?,?,?,?,?)",
     [randomUUID(), userId, template, market, enabled, pos, params ?? null],
   );
+}
+
+export async function addStrategiesBatch(
+  userId: string,
+  items: { template: string; market: string; params: string | null }[],
+) {
+  const [tier, rows] = await Promise.all([
+    effectiveTier(userId),
+    listStrategies(userId),
+  ]);
+  let enabledCount = rows.filter((r) => r.enabled).length;
+  let pos = rows.reduce((m, r) => Math.max(m, r.position), -1) + 1;
+
+  for (const item of items) {
+    if (!isAllowed(tier, item.template)) {
+      throw new Error(`${item.template} not allowed on the ${tier.name} plan`);
+    }
+    if ((item.template === "custom" || item.params != null) && !tier.custom) {
+      throw new Error(
+        `Custom parameters are not available on the ${tier.name} plan`,
+      );
+    }
+    const enabled =
+      tier.maxActive === null || enabledCount < tier.maxActive ? 1 : 0;
+    if (enabled) enabledCount++;
+    await d1Query(
+      "insert into user_strategies(id,user_id,template,market,enabled,position,params) values (?,?,?,?,?,?,?)",
+      [
+        randomUUID(),
+        userId,
+        item.template,
+        item.market,
+        enabled,
+        pos++,
+        item.params,
+      ],
+    );
+  }
 }
 
 export async function setStrategyEnabled(
@@ -423,6 +620,10 @@ export async function setStrategyEnabled(
       effectiveTier(userId),
       listStrategies(userId),
     ]);
+    const target = rows.find((r) => r.id === id);
+    if (!target) throw new Error("Strategy not found");
+    if (!isAllowed(tier, target.template))
+      throw new Error(`${target.template} not allowed on the ${tier.name} plan`);
     const enabledCount = rows.filter((r) => r.enabled && r.id !== id).length;
     if (tier.maxActive !== null && enabledCount >= tier.maxActive)
       throw new Error(
@@ -662,7 +863,7 @@ export interface AdminUser {
 }
 
 const NOW_S = "cast(strftime('%s','now') as integer)";
-const PAYING = `s.status in ('active','cancelled') and s.period_end is not null and s.period_end > ${NOW_S}`;
+const PAYING = `s.status = 'active' and s.cashfree_sub_id is not null and s.tier != 'free' and s.period_end is not null and s.period_end > ${NOW_S}`;
 
 export async function listUsersAdmin(
   search = "",
@@ -735,17 +936,19 @@ export async function adminStats(): Promise<AdminStats> {
   };
 }
 
-/** Manually grant/downgrade a plan. Paid tiers get a 30-day comp window; 'free' clears it. */
+/** Manually grant/downgrade a plan. Paid tiers get a 30-day comp window; 'free' clears it.
+ *  Clears cashfree_sub_id when overriding so webhooks from an old mandate can't silently
+ *  override or renew an admin-comped tier (callers cancel any Cashfree mandate first). */
 export async function adminSetTier(userId: string, tier: string) {
   const free = tier === "free";
   const periodEnd = free
     ? null
     : Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
   await d1Query(
-    `insert into subscriptions(user_id, tier, status, period_end, updated_at)
-     values (?,?, 'active', ?, datetime('now'))
+    `insert into subscriptions(user_id, tier, status, cashfree_sub_id, period_end, updated_at)
+     values (?,?, 'active', null, ?, datetime('now'))
      on conflict(user_id) do update set tier=excluded.tier, status='active',
-       period_end=excluded.period_end, updated_at=datetime('now')`,
+       cashfree_sub_id=null, period_end=excluded.period_end, updated_at=datetime('now')`,
     [userId, tier, periodEnd],
   );
 }
@@ -884,48 +1087,82 @@ export async function tradeStats(userId: string): Promise<TradeStats> {
 }
 
 // ---------- tax read model (India VDA) ----------
-export interface TaxSummary {
+export interface TaxBucket {
   sells: number;
   consideration: number;
   gains: number;
   losses: number;
   tds: number;
 }
-/** Indian financial-year window [Apr 1, Mar 31] for a date, as ISO bounds + label. */
+export interface TaxSummary extends TaxBucket {
+  usdt?: TaxBucket;
+}
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+
+/** Indian financial-year window [Apr 1 00:00 IST, Mar 31 23:59:59 IST] expressed in UTC
+ *  "YYYY-MM-DD HH:MM:SS" bounds (matching trades.ts) + label. */
+export function financialYearBounds(y: number): {
+  startISO: string;
+  endISO: string;
+  label: string;
+  startYear: number;
+  endYear: number;
+} {
+  // Apr 1 00:00:00 IST == Mar 31 18:30:00 UTC of the same year.
+  return {
+    startISO: `${y}-03-31 18:30:00`,
+    endISO: `${y + 1}-03-31 18:30:00`,
+    label: `FY ${y}-${String((y + 1) % 100).padStart(2, "0")}`,
+    startYear: y,
+    endYear: y + 1,
+  };
+}
+
 export function financialYear(now = new Date()): {
   startISO: string;
   endISO: string;
   label: string;
+  startYear: number;
+  endYear: number;
 } {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
   const y =
-    now.getUTCMonth() >= 3 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
-  return {
-    startISO: `${y}-04-01`,
-    endISO: `${y + 1}-04-01`,
-    label: `FY ${y}-${String((y + 1) % 100).padStart(2, "0")}`,
-  };
+    ist.getUTCMonth() >= 3 ? ist.getUTCFullYear() : ist.getUTCFullYear() - 1;
+  return financialYearBounds(y);
 }
 
 /** LIVE sell legs inside a financial year - the trades that are actual tax events.
  *  Gains and losses are summed separately because section 115BBH does not allow
- *  offsetting VDA losses against VDA gains. Indicative only, not tax advice. */
+ *  offsetting VDA losses against VDA gains. INR and USDT quote legs are aggregated
+ *  separately so currencies are never mixed. Indicative only, not tax advice. */
 export async function taxSummary(
   userId: string,
   startISO: string,
   endISO: string,
 ): Promise<TaxSummary> {
-  const row = await d1First<TaxSummary>(
-    `select count(*) as sells,
+  const rows = await d1Query<TaxBucket & { quote: string }>(
+    `select case when market like '%\\_USDT' escape '\\' then 'USDT' else 'INR' end as quote,
+            count(*) as sells,
             coalesce(sum(notional),0) as consideration,
             coalesce(sum(case when realized_pnl > 0 then realized_pnl else 0 end),0) as gains,
             coalesce(sum(case when realized_pnl < 0 then realized_pnl else 0 end),0) as losses,
             coalesce(sum(tds),0) as tds
      from trades
      where user_id = ? and dry_run = 0 and status = 'placed' and side = 'sell'
-       and ts >= ? and ts < ?`,
+       and ts >= ? and ts < ?
+     group by quote`,
     [userId, startISO, endISO],
   );
-  return row ?? { sells: 0, consideration: 0, gains: 0, losses: 0, tds: 0 };
+  const empty: TaxBucket = {
+    sells: 0,
+    consideration: 0,
+    gains: 0,
+    losses: 0,
+    tds: 0,
+  };
+  const inr = rows.find((r) => r.quote === "INR") ?? empty;
+  const usdt = rows.find((r) => r.quote === "USDT");
+  return usdt && usdt.sells > 0 ? { ...inr, usdt } : { ...inr };
 }
 
 export interface TaxReportRow {

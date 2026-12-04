@@ -6,8 +6,12 @@ Position model: long-only, flat<->long, full capital allocation.
 The executor still owns all risk gating and idempotency.
 """
 import logging
+import logging.handlers
 import math
+import os
+import signal
 import sys
+import threading
 import time
 
 from . import audit, candles as candlemod, config, feeds, notify, reconcile, sizing
@@ -29,6 +33,8 @@ _INTERVAL_MS = {
 
 
 def _setup_logging() -> None:
+    if os.name == "posix":
+        os.umask(0o077)
     config.LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     # ponytail: force utf-8 so emoji in alerts don't crash on Windows cp1252 console/file
     sys.stdout.reconfigure(encoding="utf-8")
@@ -36,7 +42,9 @@ def _setup_logging() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         handlers=[
-            logging.FileHandler(config.LOG_PATH, encoding="utf-8"),
+            logging.handlers.RotatingFileHandler(
+                config.LOG_PATH, maxBytes=5_000_000, backupCount=2, encoding="utf-8"
+            ),
             logging.StreamHandler(sys.stdout),
         ],
     )
@@ -50,8 +58,9 @@ class Engine:
         self.poll = int(cfg["engine"]["poll_seconds"])
         self.exchange = config.exchange(cfg)
         self.client = make_client(self.exchange)
-        self.risk = RiskManager(cfg)
+        self.risk = RiskManager(cfg, client=self.client)
         self.executor = Executor(cfg, self.client, self.risk)
+        self._shutdown = threading.Event()
         self.strategies = self._build_strategies(cfg)
         self._bad_feed_alerted: dict[str, float] = {}  # market -> monotonic ts of last alert
         self._last_drift_check = 0.0                   # monotonic ts of last balance reconcile
@@ -290,6 +299,8 @@ class Engine:
             log.debug("equity sanity check skipped (balance/market data unavailable)")
             eq = 0.0
         for strat in self.strategies:
+            if self._shutdown.is_set():
+                break
             try:
                 min_n = self.client.min_notional(strat.market)
             except Exception:  # noqa: BLE001
@@ -310,6 +321,8 @@ class Engine:
         candle_cache: dict[tuple[str, str], list[dict]] = {}
         overlay_mult: float | None = None  # computed lazily, once per cycle
         for strat in self.strategies:
+            if self._shutdown.is_set():
+                break
             try:
                 key = (strat.market, self.interval)
                 if key not in candle_cache:
@@ -512,6 +525,8 @@ class Engine:
 
     def run(self) -> None:
         _setup_logging()
+        signal.signal(signal.SIGTERM, lambda *_: self._shutdown.set())
+        signal.signal(signal.SIGINT, lambda *_: self._shutdown.set())
         audit.init()
         log.info("Engine start | exchange=%s | mode=%s | strategies=%s | interval=%s poll=%ss",
                  self.exchange, config.mode_str(), [s.name for s in self.strategies],
@@ -528,7 +543,7 @@ class Engine:
                 ("Exchange", self.exchange),
                 ("Strategies", ", ".join(s.name for s in self.strategies)),
             ]))
-        while True:
+        while not self._shutdown.is_set():
             if self.risk.kill_switch_active():
                 self.executor.kill()
                 log.critical("Halted by kill switch. Remove '%s' to resume.", self.risk.kill_file)
@@ -537,9 +552,11 @@ class Engine:
             self.run_once()
             self._maintenance()
             # adaptive cadence (v8): fast polls right after a bar close, base otherwise
-            time.sleep(feeds.poll_delay(self.poll, self.poll_fast, self.fast_window_s,
-                                        _INTERVAL_MS.get(self.interval, 86_400_000),
-                                        time.time()))
+            delay = feeds.poll_delay(self.poll, self.poll_fast, self.fast_window_s,
+                                     _INTERVAL_MS.get(self.interval, 86_400_000),
+                                     time.time())
+            self._shutdown.wait(delay)
+        log.info("Engine shutdown signal received; exiting cleanly.")
 
 
 if __name__ == "__main__":

@@ -4,18 +4,22 @@
 // cryptography.AESGCM byte-for-byte. Key: env ENCRYPTION_MASTER_KEY = base64 of 32 bytes.
 const NONCE = 12;
 
-async function getKey(): Promise<CryptoKey> {
-  const raw = process.env.ENCRYPTION_MASTER_KEY;
-  if (!raw) throw new Error("ENCRYPTION_MASTER_KEY not set");
+async function importKey(envName: string): Promise<CryptoKey | null> {
+  const raw = process.env[envName];
+  if (!raw) return null;
   const bytes = Buffer.from(raw, "base64");
   if (bytes.length !== 32)
-    throw new Error(
-      `ENCRYPTION_MASTER_KEY must be 32 bytes, got ${bytes.length}`,
-    );
+    throw new Error(`${envName} must be 32 bytes, got ${bytes.length}`);
   return crypto.subtle.importKey("raw", bytes, "AES-GCM", false, [
     "encrypt",
     "decrypt",
   ]);
+}
+
+async function getKey(): Promise<CryptoKey> {
+  const k = await importKey("ENCRYPTION_MASTER_KEY");
+  if (!k) throw new Error("ENCRYPTION_MASTER_KEY not set");
+  return k;
 }
 
 export async function encrypt(plaintext: string): Promise<string> {
@@ -37,10 +41,22 @@ export async function decrypt(token: string): Promise<string> {
   const blob = Buffer.from(token, "base64");
   const iv = blob.subarray(0, NONCE);
   const ct = blob.subarray(NONCE);
-  const pt = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv },
-    await getKey(),
-    ct,
-  );
-  return new TextDecoder().decode(pt);
+  const primary = await getKey();
+  try {
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv },
+      primary,
+      ct,
+    );
+    return new TextDecoder().decode(pt);
+  } catch (err) {
+    const prev = await importKey("ENCRYPTION_MASTER_KEY_PREVIOUS");
+    if (!prev) throw err;
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv },
+      prev,
+      ct,
+    );
+    return new TextDecoder().decode(pt);
+  }
 }

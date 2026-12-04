@@ -40,6 +40,7 @@ export async function sendTelegram(
         disable_web_page_preview: true,
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
     });
     if (r.ok) return { ok: true };
     const detail = await r.text().catch(() => "");
@@ -66,8 +67,12 @@ export function bullets(title: string, rows: [string, string][]): string {
   return `*${mdEscape(title)}*\n${body}`;
 }
 
-const money = (n: number) =>
-  `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const money = (n: number, market = "") => {
+  const isUsdt = /_USDT$/i.test(market);
+  const sym = isUsdt ? "$" : "₹";
+  const locale = isUsdt ? "en-US" : "en-IN";
+  return `${sym}${Number(n).toLocaleString(locale, { maximumFractionDigits: 2 })}`;
+};
 
 /** Format + send a trade fill. Best-effort; returns the result for logging. */
 export function sendTradeTelegram(
@@ -86,8 +91,8 @@ export function sendTradeTelegram(
   const title = `${buy ? "BUY" : "SELL"} ${t.market}${t.dryRun ? " (dry run)" : ""}`;
   const rows: [string, string][] = [
     ["Quantity", String(t.qty)],
-    ["Price", money(t.price)],
-    ["Notional", money(t.notional)],
+    ["Price", money(t.price, t.market)],
+    ["Notional", money(t.notional, t.market)],
   ];
   if (t.strategy) rows.push(["Strategy", t.strategy]);
   return sendTelegram(chatId, bullets(title, rows));

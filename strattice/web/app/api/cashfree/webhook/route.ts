@@ -1,5 +1,7 @@
-import { NextResponse } from "next/server";
-import { verifyWebhook } from "@/lib/cashfree";
+import { createHash } from "node:crypto";
+import { NextResponse, after } from "next/server";
+import { cancelSubscription, verifyWebhook } from "@/lib/cashfree";
+import { resolveTier } from "@/lib/entitlements";
 import * as q from "@/lib/queries";
 import { sendBillingEmail } from "@/lib/email";
 
@@ -7,6 +9,32 @@ export const runtime = "nodejs"; // needs node crypto + raw body
 export const dynamic = "force-dynamic";
 
 const MONTH = 30 * 24 * 60 * 60;
+
+function parseEventTimeSec(body: any, headerTs: string): number {
+  const rawTime = body?.event_time ?? body?.data?.payment_details?.payment_time;
+  if (typeof rawTime === "string" && rawTime) {
+    const ms = Date.parse(rawTime);
+    if (Number.isFinite(ms)) return Math.floor(ms / 1000);
+  }
+  const n = Number(headerTs);
+  if (Number.isFinite(n) && n > 0) {
+    return headerTs.length <= 10 ? n : Math.floor(n / 1000);
+  }
+  return Math.floor(Date.now() / 1000);
+}
+
+function parseNextPeriodEnd(body: any, existingEnd: number | null | undefined, nowSec: number): number {
+  const nextRaw =
+    body?.data?.subscription_details?.next_schedule_date ??
+    body?.data?.subscription_details?.current_period_end;
+  if (typeof nextRaw === "string" && nextRaw) {
+    const ms = Date.parse(nextRaw);
+    if (Number.isFinite(ms) && ms / 1000 > nowSec) {
+      return Math.floor(ms / 1000);
+    }
+  }
+  return Math.max(existingEnd ?? nowSec, nowSec) + MONTH;
+}
 
 export async function POST(req: Request) {
   const raw = await req.text();
@@ -23,51 +51,131 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "bad json" }, { status: 400 });
   }
 
-  const type: string = body.type ?? body.event ?? "UNKNOWN";
+  const type: string = String(body.type ?? body.event ?? "UNKNOWN");
+  const subDetails = body?.data?.subscription_details ?? {};
+  const payDetails = body?.data?.payment_details ?? {};
   const subId: string | undefined =
-    body?.data?.subscription_details?.subscription_id ??
-    body?.data?.subscription_id;
-  if (!subId)
+    subDetails?.subscription_id ?? body?.data?.subscription_id;
+  if (!subId) {
     return NextResponse.json({ ok: true, ignored: "no subscription_id" });
+  }
 
-  // Idempotency: Cashfree retries. Key on type+sub+timestamp.
-  const userId = await q.userIdByCashfreeSub(subId);
-  const fresh = await q.recordBillingEvent(
-    `${type}:${subId}:${ts}`,
-    userId,
-    type,
-    raw,
-  );
-  if (!fresh) return NextResponse.json({ ok: true, duplicate: true });
+  const taggedUserId: string | null =
+    typeof subDetails?.subscription_tags?.user_id === "string"
+      ? subDetails.subscription_tags.user_id
+      : null;
+  const userId = (await q.userIdByCashfreeSub(subId)) ?? taggedUserId;
+  if (!userId) {
+    // Return 404 so Cashfree retries if checkout write is still propagating.
+    return NextResponse.json({ error: "unknown subscription" }, { status: 404 });
+  }
 
-  const T = type.toUpperCase();
-  const [contact, sub] = await Promise.all([
-    userId ? q.getUserContact(userId) : Promise.resolve(null),
-    q.getSubscription(userId ?? ""),
+  // Key idempotency on immutable Cashfree payload fields (never the retry header ts).
+  const immutableRef =
+    payDetails?.cf_payment_id ??
+    payDetails?.payment_id ??
+    body?.event_time ??
+    createHash("sha256").update(raw).digest("hex").slice(0, 24);
+  const eventId = `${type}:${subId}:${String(immutableRef)}`;
+
+  const shouldProcess = await q.beginBillingEvent(eventId, userId, type, raw);
+  if (!shouldProcess) {
+    return NextResponse.json({ ok: true, duplicate: true });
+  }
+
+  const eventTs = parseEventTimeSec(body, ts);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const [contact, sub, checkout] = await Promise.all([
+    q.getUserContact(userId),
+    q.getSubscription(userId),
+    q.getCheckoutByCashfreeSub(subId),
   ]);
   const email = contact?.email ?? null;
-  const tier = sub?.tier;
-  if (T.includes("PAYMENT") && T.includes("SUCCESS")) {
-    await q.setSubscriptionStatus(
-      subId,
-      "active",
-      Math.floor(Date.now() / 1000) + MONTH,
-    );
-    if (email) await sendBillingEmail(email, "active", tier);
+  const targetTierName =
+    checkout?.tier ??
+    (typeof subDetails?.subscription_tags?.tier === "string"
+      ? subDetails.subscription_tags.tier
+      : null) ??
+    sub?.tier ??
+    "free";
+
+  // Reject out-of-order stale webhooks for the already-active subscription.
+  if (
+    sub?.cashfree_sub_id === subId &&
+    sub.last_event_ts != null &&
+    eventTs > 0 &&
+    eventTs < sub.last_event_ts
+  ) {
+    await q.markBillingEventProcessed(eventId);
+    return NextResponse.json({ ok: true, ignored: "stale event" });
+  }
+
+  const T = type.toUpperCase();
+  if (T === "SUBSCRIPTION_PAYMENT_SUCCESS" || (T.includes("PAYMENT") && T.includes("SUCCESS"))) {
+    const payType = String(payDetails?.payment_type ?? "").toUpperCase();
+    const payStatus = String(payDetails?.payment_status ?? "SUCCESS").toUpperCase();
+    const payCurrency = String(payDetails?.payment_currency ?? "INR").toUpperCase();
+    const payAmount = Number(payDetails?.payment_amount ?? 0);
+    const tierSpec = resolveTier(targetTierName);
+
+    // Ignore ₹1 mandate authorization pings; only real CHARGE payments activate tiers.
+    if (payType === "AUTH") {
+      await q.markBillingEventProcessed(eventId);
+      return NextResponse.json({ ok: true, ignored: "auth charge" });
+    }
+    if (
+      payStatus !== "SUCCESS" ||
+      payCurrency !== "INR" ||
+      tierSpec.priceInr <= 0 ||
+      payAmount < tierSpec.priceInr
+    ) {
+      await q.markBillingEventProcessed(eventId);
+      return NextResponse.json({ ok: true, ignored: "insufficient or invalid payment" });
+    }
+
+    const prevSubId = sub?.cashfree_sub_id;
+    const periodEnd = parseNextPeriodEnd(body, sub?.period_end, nowSec);
+    await q.activateSubscriptionFromWebhook({
+      userId,
+      cashfreeSubId: subId,
+      tier: tierSpec.name,
+      periodEndUnix: periodEnd,
+      eventTs,
+    });
+    if (prevSubId && prevSubId !== subId) {
+      after(async () => {
+        await cancelSubscription(prevSubId).catch((e) =>
+          console.error("[billing] failed to cancel replaced sub:", (e as Error).message),
+        );
+      });
+    }
+    if (email) after(() => sendBillingEmail(email, "active", tierSpec.name));
   } else if (
     T.includes("PAYMENT") &&
     (T.includes("FAIL") || T.includes("DECLINE"))
   ) {
-    await q.setSubscriptionStatus(subId, "past_due"); // keep period_end -> grace until it lapses
-    if (email) await sendBillingEmail(email, "failed", tier);
+    if (sub?.cashfree_sub_id === subId) {
+      await q.setSubscriptionStatus(subId, "past_due", undefined, eventTs);
+      if (email) after(() => sendBillingEmail(email, "failed", sub.tier));
+    } else if (checkout) {
+      await q.markCheckoutStatus(subId, "failed");
+    }
   } else if (T.includes("CANCEL")) {
-    await q.setSubscriptionStatus(subId, "cancelled");
-    if (email) await sendBillingEmail(email, "cancelled", tier);
+    if (sub?.cashfree_sub_id === subId) {
+      await q.setSubscriptionStatus(subId, "cancelled", undefined, eventTs);
+      if (email) after(() => sendBillingEmail(email, "cancelled", sub.tier));
+    } else if (checkout) {
+      await q.markCheckoutStatus(subId, "cancelled");
+    }
   } else if (T.includes("EXPIR")) {
-    await q.setSubscriptionStatus(subId, "expired", null);
-    if (email) await sendBillingEmail(email, "expired", tier);
+    if (sub?.cashfree_sub_id === subId) {
+      await q.setSubscriptionStatus(subId, "expired", null, eventTs);
+      if (email) after(() => sendBillingEmail(email, "expired", sub.tier));
+    } else if (checkout) {
+      await q.markCheckoutStatus(subId, "expired");
+    }
   }
-  // other lifecycle events (authorized/created) recorded but need no state change.
 
+  await q.markBillingEventProcessed(eventId);
   return NextResponse.json({ ok: true });
 }

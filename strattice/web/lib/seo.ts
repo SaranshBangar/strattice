@@ -146,5 +146,5 @@ export function breadcrumbSchema(
 
 /** Renders one or more JSON-LD objects as a script tag payload string. */
 export function jsonLd(schema: object) {
-  return JSON.stringify(schema);
+  return JSON.stringify(schema).replace(/</g, "\\u003c");
 }

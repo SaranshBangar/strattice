@@ -165,10 +165,12 @@ class Executor:
         if config.LIVE:
             # Prefer the exchange's own numbers when the create response carries them
             # (partial fills, real average price); fall back to the requested qty and
-            # signal price when it doesn't. A partial live fill therefore books ONLY the
-            # filled amount - position state and the exchange stay in agreement.
+            # signal price when it doesn't. If the exchange explicitly reports an
+            # unfilled/pending status with zero filled_quantity, mark status='error'
+            # so boot/reconcile resolves the actual fill instead of booking a phantom.
             fill_price, fill_qty = price, qty
             o = (response.get("orders") or [response])[0] or {}
+            explicit_filled = False
             for k in ("filled_quantity", "executed_quantity", "total_quantity"):
                 try:
                     v = float(o.get(k) or 0.0)
@@ -176,7 +178,23 @@ class Executor:
                     continue
                 if 0 < v <= qty:
                     fill_qty = v
+                    explicit_filled = True
                     break
+            raw_status = str(o.get("status") or "").lower()
+            if (
+                not explicit_filled
+                and raw_status
+                and raw_status not in ("filled", "filled_order", "closed", "placed")
+            ):
+                self._record({
+                    "client_order_id": coid, "strategy": strategy, "market": market,
+                    "side": side, "qty": qty, "price": price, "notional": notional,
+                    "status": "error", "dry_run": False,
+                    "exchange_order_id": exchange_order_id, "response": response,
+                }, reuse_row)
+                log.warning("ORDER UNCONFIRMED (%s) %s %s %s: queued for reconciliation",
+                            raw_status, strategy, market, side)
+                return {"status": "error", "reason": f"unconfirmed:{raw_status}", "client_order_id": coid}
             for k in ("avg_price", "average_price", "price_per_unit"):
                 try:
                     v = float(o.get(k) or 0.0)
@@ -219,7 +237,7 @@ class Executor:
                  tag, strategy, market, side, fill_qty, fill_price, fill_notional, realized,
                  f" PARTIAL(req {qty})" if partial else "")
         pnl_pct = (realized / fill_notional * 100) if fill_notional else 0.0
-        ts_str = datetime.datetime.utcfromtimestamp(candle_ts / 1000).strftime("%Y-%m-%d %H:%M:%S UTC")
+        ts_str = datetime.datetime.fromtimestamp(candle_ts / 1000, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         notify.send(notify.bullets(f"{side.upper()} filled · {market}{'' if config.LIVE else ' (dry run)'}", [
             ("Quantity", f"{fill_qty}" + (f" (partial of {qty})" if partial else "")),
             ("Price", f"{fill_price}"),

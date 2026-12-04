@@ -21,13 +21,19 @@ function joined(v: number | null): string {
     year: "2-digit",
   });
 }
-function daysLeft(periodEnd: number | null): string {
+function daysLeft(periodEnd: number | null, nowMs: number): string {
   if (!periodEnd) return "";
-  const d = Math.ceil((periodEnd * 1000 - Date.now()) / 86400000);
+  const d = Math.ceil((periodEnd * 1000 - nowMs) / 86400000);
   return d > 0 ? `${d}d left` : "expired";
 }
 
-export function AdminUserRow({ u }: { u: AdminUser }) {
+export function AdminUserRow({
+  u,
+  serverNow,
+}: {
+  u: AdminUser;
+  serverNow: number;
+}) {
   const [pending, start] = useTransition();
   const [tier, setTier] = useState(u.tier);
   const [err, setErr] = useState<string | null>(null);
@@ -84,7 +90,7 @@ export function AdminUserRow({ u }: { u: AdminUser }) {
           // the row an admin actually needs to notice.
           const stalled =
             !!u.bot_active &&
-            (!u.last_heartbeat || Date.now() / 1000 - u.last_heartbeat > 120);
+            (!u.last_heartbeat || serverNow / 1000 - u.last_heartbeat > 120);
           return (
             <div className="flex items-center gap-1.5">
               <span
@@ -129,7 +135,7 @@ export function AdminUserRow({ u }: { u: AdminUser }) {
           />
           {paid && (
             <span className="whitespace-nowrap font-mono text-[10px] text-faint">
-              {daysLeft(u.period_end)}
+              {daysLeft(u.period_end, serverNow)}
             </span>
           )}
         </div>

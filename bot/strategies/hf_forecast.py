@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 _PIPELINES: dict[str, object] = {}  # model_id -> loaded pipeline, shared across instances
 
 _FALLBACK_MODEL = "amazon/chronos-bolt-tiny"  # small CPU model, loadable by chronos 1.x and 2.x
+ALLOWED_HF_MODELS = frozenset({"amazon/chronos-2", "amazon/chronos-bolt-tiny"})
 
 
 def _load_pipeline(model_id: str):
@@ -69,7 +70,8 @@ def _load_pipeline(model_id: str):
 class HFForecast(Strategy):
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
-        self.model_id = str(self.params.get("model", "amazon/chronos-2"))
+        raw_model = str(self.params.get("model", "amazon/chronos-2"))
+        self.model_id = raw_model if raw_model in ALLOWED_HF_MODELS else "amazon/chronos-2"
         self.context = int(self.params.get("context", 512))  # closes fed to the model
         self.horizon = int(self.params.get("horizon", 8))  # bars ahead to forecast
         self.min_forecast_pct = float(self.params.get("min_forecast_pct", 1.0))

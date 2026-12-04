@@ -568,7 +568,7 @@ export default async function DashboardPage() {
               India VDA
             </span>
           </h3>
-          {tax.sells > 0 && (
+          {tax.sells + (tax.usdt?.sells ?? 0) > 0 && (
             <a
               href="/api/tax-report"
               className="rounded-md bg-white/5 px-2.5 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -577,41 +577,63 @@ export default async function DashboardPage() {
             </a>
           )}
         </div>
-        {tax.sells === 0 ? (
+        {tax.sells + (tax.usdt?.sells ?? 0) === 0 ? (
           <p className="px-4 py-6 text-sm text-muted">
             No live sells this financial year - nothing taxable yet. DRY_RUN
             fills are simulations and never create a tax liability.
           </p>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 lg:grid-cols-5">
-              <Metric label="Live sells" value={String(tax.sells)} />
-              <Metric
-                label="Sale consideration"
-                value={inr(tax.consideration)}
-                hint="The total value of everything sold - the amount tax rules are applied to."
-              />
-              <Metric
-                label="Realized gains"
-                value={inr(tax.gains)}
-                tone={tax.gains > 0 ? "good" : "default"}
-              />
-              <Metric
-                label="Realized losses"
-                value={inr(tax.losses)}
-                tone={tax.losses < 0 ? "bad" : "default"}
-              />
-              <Metric
-                label="TDS withheld"
-                value={inr(tax.tds)}
-                hint="1% withheld on every sell (section 194S). It's a credit you claim back when filing, not an extra fee."
-              />
-            </div>
+            {tax.sells > 0 && (
+              <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 lg:grid-cols-5">
+                <Metric label="INR live sells" value={String(tax.sells)} />
+                <Metric
+                  label="Sale consideration"
+                  value={inr(tax.consideration)}
+                  hint="The total value of everything sold - the amount tax rules are applied to."
+                />
+                <Metric
+                  label="Realized gains"
+                  value={inr(tax.gains)}
+                  tone={tax.gains > 0 ? "good" : "default"}
+                />
+                <Metric
+                  label="Realized losses"
+                  value={inr(tax.losses)}
+                  tone={tax.losses < 0 ? "bad" : "default"}
+                />
+                <Metric
+                  label="TDS withheld"
+                  value={inr(tax.tds)}
+                  hint="1% withheld on every sell (section 194S). It's a credit you claim back when filing, not an extra fee."
+                />
+              </div>
+            )}
+            {tax.usdt && tax.usdt.sells > 0 && (
+              <div className="grid grid-cols-2 gap-3 border-t border-line/40 p-4 sm:grid-cols-4">
+                <Metric label="USDT live sells" value={String(tax.usdt.sells)} />
+                <Metric
+                  label="Sale consideration (USDT)"
+                  value={`$${tax.usdt.consideration.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}
+                  hint="Convert to INR at RBI/TTBR rate on transfer date for Schedule VDA."
+                />
+                <Metric
+                  label="Realized gains (USDT)"
+                  value={`$${tax.usdt.gains.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}
+                  tone={tax.usdt.gains > 0 ? "good" : "default"}
+                />
+                <Metric
+                  label="Realized losses (USDT)"
+                  value={`$${tax.usdt.losses.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}
+                  tone={tax.usdt.losses < 0 ? "bad" : "default"}
+                />
+              </div>
+            )}
             <p className="px-4 py-2.5 text-[11px] leading-relaxed text-faint">
               Indicative only, not tax advice. VDA gains are taxed flat at 30%
               under section 115BBH and losses cannot be offset against gains;
               TDS withheld under section 194S is a credit you claim when filing.
-              The CSV lists every live sell for your records.
+              The CSV lists every live sell with its quote currency for your records.
             </p>
           </>
         )}

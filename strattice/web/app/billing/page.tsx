@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getUser } from "@/lib/session";
 import * as q from "@/lib/queries";
+import { ACTIVE_TEMPLATES } from "@/lib/entitlements";
 import { CancelSubscription } from "@/components/CancelSubscription";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,9 @@ export default async function BillingPage() {
   const sub = await q.getSubscription(user.id);
   const canCancel =
     !!sub?.cashfree_sub_id &&
-    (sub.status === "active" || sub.status === "pending");
+    (sub.status === "active" ||
+      sub.status === "pending" ||
+      sub.status === "past_due");
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -46,7 +49,7 @@ export default async function BillingPage() {
           <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {(
               [
-                ["templates", "all 7"],
+                ["templates", `all ${ACTIVE_TEMPLATES.length}`],
                 ["strategies", "no cap"],
                 ["trades / day", "100"],
                 ["analytics", "full + pro"],
@@ -78,8 +81,8 @@ export default async function BillingPage() {
             You still have a{" "}
             <span className="font-medium capitalize text-fg">{sub!.tier}</span>{" "}
             subscription ({sub!.status})
-            {sub!.period_end
-              ? ` · renews ${new Date(sub!.period_end * 1000).toLocaleDateString()}`
+            {sub!.period_end && sub!.status !== "pending"
+              ? ` · renews ${new Date(sub!.period_end * 1000).toISOString().slice(0, 10)}`
               : ""}
             . Since the platform is now free, we recommend cancelling it - you
             lose nothing.

@@ -152,6 +152,10 @@ class BinanceClient:
             self._api_breaker.record_failure()
             raise BinanceError(f"{r.status_code} {path}: {r.text}")
         self._api_breaker.record_success()
+        if r.status_code == 451:
+            raise BinanceError(
+                f"451 {path}: Binance API geo-blocked in this server region — deploy worker to a non-US region"
+            )
         if r.status_code >= 400:
             status = r.status_code
             try:
@@ -256,6 +260,13 @@ class BinanceClient:
         m = self.markets().get(pair)
         if not m:
             return qty
+        step = float(m.get("step_size") or 0)
+        if step > 0:
+            from decimal import Decimal, ROUND_FLOOR
+            d_qty = Decimal(str(qty))
+            d_step = Decimal(str(step))
+            floored = (d_qty / d_step).to_integral_value(rounding=ROUND_FLOOR) * d_step
+            return float(floored)
         prec = int(m["target_currency_precision"])
         f = 10 ** prec
         return math.floor(qty * f + 1e-9) / f

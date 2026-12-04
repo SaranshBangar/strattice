@@ -14,33 +14,43 @@ evaluates to False -> HOLD. A malformed def can never throw out of decide().
 """
 from __future__ import annotations
 
+import math
+
 from .base import Strategy, atr, avg_volume, rsi, sma, stdev
 
 SCHEMA_VERSION = 1
+_MAX_RULES = 20
 
 
 def _f(rule: dict, key: str, default: float = 0.0) -> float:
     try:
-        return float(rule.get(key, default))
+        v = float(rule.get(key, default))
+        return v if math.isfinite(v) else default
     except (TypeError, ValueError):
         return default
 
 
-def _i(rule: dict, key: str, default: int = 0) -> int:
-    return int(_f(rule, key, default))
+def _i(rule: dict, key: str, default: int = 0, lo: int = 1, hi: int = 500) -> int:
+    v = int(_f(rule, key, float(default)))
+    return min(hi, max(lo, v))
 
 
 class CustomRules(Strategy):
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         rules = self.params.get("rules")
-        self.rules: list[dict] = [r for r in rules if isinstance(r, dict)] if isinstance(rules, list) else []
+        self.rules: list[dict] = (
+            [r for r in rules if isinstance(r, dict)][:_MAX_RULES]
+            if isinstance(rules, list)
+            else []
+        )
         # warm-up: the longest integer window any rule uses (mirror of customWarmup in TS)
         warm = 2
         for r in self.rules:
             for key in ("period", "fast", "slow", "within", "lookback"):
                 if key in r:
-                    warm = max(warm, _i(r, key) + 1)
+                    hi = 20 if key == "within" else 500
+                    warm = max(warm, _i(r, key, 1, 1, hi) + 1)
         self.min_candles = warm
 
     # -- one rule on the last bar; unknown/short-history -> False --------------------
@@ -52,7 +62,9 @@ class CustomRules(Strategy):
                 return False
             return closes[-1] > m if rule.get("op", "above") == "above" else closes[-1] < m
         if kind == "sma_cross":
-            fast, slow, within = _i(rule, "fast", 20), _i(rule, "slow", 50), _i(rule, "within", 3)
+            fast = _i(rule, "fast", 20)
+            slow = _i(rule, "slow", 50)
+            within = _i(rule, "within", 3, lo=1, hi=20)
             for j in range(within):
                 n = len(closes) - j
                 if n < 2:

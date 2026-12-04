@@ -81,16 +81,29 @@ create table if not exists exchange_credentials (
 create table if not exists subscriptions (
   user_id          text primary key references user(id) on delete cascade,
   tier             text not null default 'free',   -- free|starter|plus|pro|max
-  status           text not null default 'active',  -- active|past_due|cancelled|expired
+  status           text not null default 'active',  -- pending|active|past_due|cancelled|expired
   cashfree_sub_id  text,
   cashfree_plan_id text,
   mandate_status   text,
   period_end       integer,                         -- unix seconds
+  last_event_ts    integer not null default 0,
   updated_at       text not null default (datetime('now'))
 );
 -- Looked up by cashfree_sub_id on every webhook delivery + cancel action. NULL-safe:
 -- SQLite treats each NULL as distinct, so users without a subscription never collide.
 create unique index if not exists subscriptions_cashfree_sub on subscriptions(cashfree_sub_id);
+create index if not exists idx_subscriptions_status_end on subscriptions(status, period_end);
+
+create table if not exists subscription_checkouts (
+  cashfree_sub_id text primary key,
+  user_id         text not null references user(id) on delete cascade,
+  tier            text not null,
+  status          text not null default 'pending',
+  created_at      text not null default (datetime('now'))
+);
+create index if not exists idx_subscription_checkouts_user on subscription_checkouts(user_id);
+
+create index if not exists idx_user_created on user(createdAt desc);
 
 -- User's chosen strategies (desired state). params NULL unless Max tier customizes.
 create table if not exists user_strategies (
@@ -116,6 +129,7 @@ create table if not exists bot_state (
   last_error     text,
   updated_at     text not null default (datetime('now'))
 );
+create index if not exists idx_bot_state_active on bot_state(active);
 
 -- Per-user notification preferences. No row => email on, telegram off (back-compat: existing
 -- users keep getting fill emails). telegram_chat_id is the numeric chat id from @userinfobot;
@@ -156,12 +170,24 @@ create table if not exists trades (
 create index if not exists trades_user_ts on trades(user_id, ts desc);
 
 create table if not exists positions (
-  user_id   text not null references user(id) on delete cascade,
-  strategy  text not null,
-  market    text not null,
-  qty       real not null,
-  avg_price real not null,
+  user_id    text not null references user(id) on delete cascade,
+  strategy   text not null,
+  market     text not null,
+  qty        real not null,
+  avg_price  real not null,
+  peak_price real not null default 0,
+  entry_ts   integer not null default 0,
   primary key (user_id, strategy, market)
+);
+
+-- Durable per-user engine meta (equity_peak, sleeve_peak:*, cooldown_until:*, ladder:*)
+-- hydrated back into bot.db on ephemeral container restarts.
+create table if not exists engine_meta (
+  user_id    text not null references user(id) on delete cascade,
+  key        text not null,
+  value      text not null,
+  updated_at text not null default (datetime('now')),
+  primary key (user_id, key)
 );
 
 create table if not exists equity_snapshots (
@@ -195,6 +221,13 @@ create table if not exists supervisor_control (
   updated_at          text not null default (datetime('now'))
 );
 
+-- Single-leader lease for rolling supervisor deployments (prevents split-brain trading).
+create table if not exists supervisor_lease (
+  id         text primary key default 'singleton',
+  owner_id   text not null,
+  expires_at integer not null
+);
+
 -- Cashfree webhook idempotency (Phase 3).
 create table if not exists billing_events (
   id                text primary key,
@@ -202,5 +235,7 @@ create table if not exists billing_events (
   cashfree_event_id text unique not null,
   type              text not null,
   raw               text not null,                  -- JSON string
+  processed_at      text,
   ts                text not null default (datetime('now'))
 );
+create index if not exists idx_billing_events_user on billing_events(user_id);

@@ -23,7 +23,11 @@ export default async function AdminPage({
 
   const { q: rawQ, page: rawPage } = await searchParams;
   const search = (rawQ ?? "").trim();
-  const page = Math.max(1, Number(rawPage) || 1);
+  const parsedPage = Number(rawPage);
+  const page = Number.isFinite(parsedPage)
+    ? Math.min(10_000, Math.max(1, Math.trunc(parsedPage)))
+    : 1;
+  const serverNow = Date.now();
 
   const [stats, list, supervisor] = await Promise.all([
     q.adminStats(),
@@ -91,7 +95,7 @@ export default async function AdminPage({
         />
       </div>
 
-      <SupervisorControls status={supervisor} />
+      <SupervisorControls status={supervisor} serverNow={serverNow} />
 
       <section className="card">
         <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -159,7 +163,7 @@ export default async function AdminPage({
               </thead>
               <tbody>
                 {list.rows.map((u) => (
-                  <AdminUserRow key={u.id} u={u} />
+                  <AdminUserRow key={u.id} u={u} serverNow={serverNow} />
                 ))}
               </tbody>
             </table>

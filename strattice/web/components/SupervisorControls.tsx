@@ -18,22 +18,28 @@ import type { SupervisorStatus } from "@/lib/queries";
 // polls is a confident "it's not running".
 const STALE_AFTER_S = 90;
 
-function agoLabel(unixSeconds: number | null): string {
+function agoLabel(unixSeconds: number | null, nowMs: number): string {
   if (!unixSeconds) return "never";
-  const s = Math.max(0, Math.floor(Date.now() / 1000 - unixSeconds));
+  const s = Math.max(0, Math.floor(nowMs / 1000 - unixSeconds));
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-export function SupervisorControls({ status }: { status: SupervisorStatus }) {
+export function SupervisorControls({
+  status,
+  serverNow,
+}: {
+  status: SupervisorStatus;
+  serverNow: number;
+}) {
   const [pending, start] = useTransition();
   const toast = useToast();
 
   const online =
     status.last_heartbeat != null &&
-    Date.now() / 1000 - status.last_heartbeat < STALE_AFTER_S;
+    serverNow / 1000 - status.last_heartbeat < STALE_AFTER_S;
   // Observed regime once online; before the first heartbeat we fall back to the desired one.
   const observed = online ? (status.state ?? "running") : "offline";
   const paused = observed === "paused" || status.desired_state === "paused";
@@ -94,7 +100,7 @@ export function SupervisorControls({ status }: { status: SupervisorStatus }) {
           <p className="mt-1 font-mono text-xs text-faint">
             {online ? `${status.engines ?? 0} engine${status.engines === 1 ? "" : "s"} running` : "no recent heartbeat"}
             {" · "}
-            {agoLabel(status.last_heartbeat)}
+            {agoLabel(status.last_heartbeat, serverNow)}
             {pendingDesired && (
               <span className="ml-1 text-warn">
                 · {pendingDesired} pending

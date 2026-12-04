@@ -3,17 +3,15 @@
 // Two guarantees, both aimed at never letting the limiter break authentication:
 //   1. Self-healing - if the `rateLimit` table doesn't exist yet (schema.sql / migration
 //      0001 not applied), it is created on first use, so a missed migration can't lock users
-//      out of sign-in/sign-up/reset/verify. Mirrors the notification_prefs self-heal in
-//      queries.ts.
-//   2. Fail-open - any storage error is swallowed (get returns null, set is a no-op) so a
-//      rate-limit lookup can never throw into the auth request. Worst case is "no limiting",
-//      never "no login".
+//      out of sign-in/sign-up/reset/verify.
+//   2. Fail-open - any storage error is swallowed so a rate-limit lookup can never throw
+//      into the auth request. Worst case is "no limiting", never "no login".
 //
-// Better Auth calls get() then set() per request (the best-effort path for a storage without
-// an atomic `consume`); it applies the window/count logic itself from the row we return.
+// Implements atomic `consume` (single SQLite upsert) so concurrent bursts cannot bypass
+// the window cap with stale reads.
 import "server-only";
 import { randomUUID } from "crypto";
-import { d1Query, d1First } from "./d1";
+import { d1Query } from "./d1";
 
 const DDL = `create table if not exists rateLimit (
   id          text primary key,
@@ -22,7 +20,6 @@ const DDL = `create table if not exists rateLimit (
   lastRequest integer
 )`;
 
-// Run fn; if it fails only because the table is missing, create it once and retry.
 async function withTable<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -35,46 +32,46 @@ async function withTable<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-interface Row {
-  key: string;
-  count: number;
-  lastRequest: number;
-}
-
 export const rateLimitStore = {
-  async get(key: string): Promise<Row | null> {
-    try {
-      const row = await withTable(() =>
-        d1First<{ count: number; lastRequest: number }>(
-          "select count, lastRequest from rateLimit where key = ?",
-          [key],
-        ),
-      );
-      return row
-        ? { key, count: Number(row.count), lastRequest: Number(row.lastRequest) }
-        : null;
-    } catch (e) {
-      // Fail open: never block an auth request because the limiter's read failed.
-      console.error("[rate-limit] get failed; allowing request:", String(e));
-      return null;
-    }
-  },
-
-  async set(
+  async consume(
     key: string,
-    value: { count: number; lastRequest: number },
-  ): Promise<void> {
+    rule: { window: number; max: number },
+  ): Promise<{ allowed: boolean; retryAfter: number | null }> {
+    const now = Date.now();
+    const windowMs = Math.max(1, rule.window) * 1000;
     try {
-      await withTable(() =>
-        d1Query(
-          `insert into rateLimit(id, key, count, lastRequest) values (?,?,?,?)
-           on conflict(key) do update set count=excluded.count, lastRequest=excluded.lastRequest`,
-          [randomUUID(), key, value.count, value.lastRequest],
+      const rows = await withTable(() =>
+        d1Query<{ count: number; lastRequest: number }>(
+          `insert into rateLimit(id, key, count, lastRequest) values (?,?,1,?)
+           on conflict(key) do update set
+             count = case
+               when (? - coalesce(rateLimit.lastRequest, 0)) >= ? then 1
+               else coalesce(rateLimit.count, 0) + 1
+             end,
+             lastRequest = case
+               when (? - coalesce(rateLimit.lastRequest, 0)) >= ? then ?
+               else rateLimit.lastRequest
+             end
+           returning count, lastRequest`,
+          [randomUUID(), key, now, now, windowMs, now, windowMs, now],
         ),
       );
+      const row = rows[0];
+      if (!row) return { allowed: true, retryAfter: null };
+      const count = Number(row.count);
+      const lastRequest = Number(row.lastRequest);
+      if (count > rule.max) {
+        const retryAfter = Math.max(
+          1,
+          Math.ceil((lastRequest + windowMs - now) / 1000),
+        );
+        return { allowed: false, retryAfter };
+      }
+      return { allowed: true, retryAfter: null };
     } catch (e) {
-      // Fail open: a failed write just means this request isn't counted.
-      console.error("[rate-limit] set failed; skipping:", String(e));
+      // Fail open: never block an auth request because the limiter's storage failed.
+      console.error("[rate-limit] consume failed; allowing request:", String(e));
+      return { allowed: true, retryAfter: null };
     }
   },
 };

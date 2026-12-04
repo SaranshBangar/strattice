@@ -6,12 +6,21 @@ Env: CF_ACCOUNT_ID, CF_D1_DATABASE_ID, CF_API_TOKEN (D1 Edit permission).
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
+import random
+import sqlite3
 import time
 import uuid
+from pathlib import Path
 
 import requests
+
+# Cloudflare D1 enforces a strict 100 bound-parameter limit per SQL statement.
+_D1_MAX_PARAMS = 100
+_EQUITY_SNAPSHOT_INTERVAL = int(os.getenv("EQUITY_SNAPSHOT_INTERVAL", "300"))
+_EQUITY_RETENTION_DAYS = int(os.getenv("EQUITY_RETENTION_DAYS", "90"))
 
 
 class D1:
@@ -27,14 +36,39 @@ class D1:
                     f"/d1/database/{dbid}/query")
         self._s = requests.Session()
 
+    def close(self) -> None:
+        self._s.close()
+
     def query(self, sql: str, params: list | None = None) -> list[dict]:
-        r = self._s.post(self.url, headers={"Authorization": f"Bearer {self.token}"},
-                         json={"sql": sql, "params": params or []}, timeout=30)
-        r.raise_for_status()
-        body = r.json()
-        if not body.get("success"):
-            raise RuntimeError(f"D1 error: {body.get('errors')}")
-        return body["result"][0]["results"]
+        p = params or []
+        if len(p) > _D1_MAX_PARAMS:
+            raise ValueError(f"D1 parameter count {len(p)} exceeds {_D1_MAX_PARAMS}")
+        last_exc: Exception | None = None
+        for attempt in range(4):
+            try:
+                r = self._s.post(
+                    self.url,
+                    headers={"Authorization": f"Bearer {self.token}"},
+                    json={"sql": sql, "params": p},
+                    timeout=30,
+                )
+                if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+                    ra = r.headers.get("Retry-After")
+                    delay = float(ra) if ra and ra.isdigit() else (0.5 * (2 ** attempt))
+                    time.sleep(min(5.0, delay + random.uniform(0.0, 0.3)))
+                    continue
+                r.raise_for_status()
+                body = r.json()
+                if not body.get("success"):
+                    raise RuntimeError(f"D1 error: {body.get('errors')}")
+                return body["result"][0]["results"]
+            except requests.RequestException as e:
+                last_exc = e
+                if attempt < 3:
+                    time.sleep(min(5.0, 0.5 * (2 ** attempt) + random.uniform(0.0, 0.3)))
+                    continue
+                raise
+        raise last_exc  # pragma: no cover
 
 
 def connect() -> D1:
@@ -42,50 +76,75 @@ def connect() -> D1:
 
 
 def _effective_tier(row: dict) -> str:
-    """Entitled while period hasn't ended and the sub isn't dead; 'cancelled' keeps access until
-    period_end (grace). Mirrors web/lib/queries.ts effectiveTier(). period_end = unix seconds."""
+    """Entitled while period hasn't ended and the sub isn't expired; 'cancelled' and
+    'past_due' keep access until period_end (grace). Mirrors web/lib/queries.ts effectiveTier()."""
     end = row.get("period_end")
     live = end is not None and end > time.time()
-    ok = live and row.get("status") in ("active", "cancelled")
+    ok = live and row.get("status") in ("active", "cancelled", "past_due")
     return row["tier"] if (ok and row.get("tier")) else "free"
 
 
 EXCHANGE_COLUMN_DDL = ("alter table exchange_credentials add column exchange "
                        "text not null default 'coindcx'")
+_PREFS_DDL = """create table if not exists notification_prefs (
+  user_id          text primary key references user(id) on delete cascade,
+  email_enabled    integer not null default 1,
+  telegram_enabled integer not null default 0,
+  telegram_chat_id text,
+  currency         text not null default 'INR',
+  stat_window      text not null default '1d',
+  allow_shorting   integer not null default 0,
+  updated_at       text not null default (datetime('now'))
+)"""
+_ALLOW_SHORTING_DDL = ("alter table notification_prefs add column allow_shorting "
+                       "integer not null default 0")
+
+
+def _ignore_dup(db: D1, ddl: str) -> None:
+    try:
+        db.query(ddl)
+    except RuntimeError as e:
+        if "duplicate column" not in str(e):
+            raise
 
 
 def active_users(db: D1) -> list[dict]:
     """Bot-on users with linked credentials.
-    Each: {user_id, exchange, tier, live, strategies[], api_key, secret}.
-    Credentials decrypted here (in memory). Users without creds are skipped."""
+    Each: {user_id, exchange, tier, live, allow_shorting, strategies[], api_key, secret}.
+    Credentials decrypted here (in memory). Users without creds or with corrupt rows are skipped."""
     import crypto  # local import: only the supervisor path needs the master key
 
     sql = """select b.user_id, b.live, s.tier, s.status, s.period_end,
-                    c.api_key_enc, c.secret_enc, c.exchange
+                    c.api_key_enc, c.secret_enc, c.exchange,
+                    coalesce(np.allow_shorting, 0) as allow_shorting
              from bot_state b
              left join subscriptions s on s.user_id = b.user_id
              left join exchange_credentials c on c.user_id = b.user_id
+             left join notification_prefs np on np.user_id = b.user_id
              where b.active = 1"""
-    try:
-        rows = db.query(sql)
-    except RuntimeError as e:
-        # D1 predating migration 0008 (no exchange column yet): add it - every
-        # existing credential is a CoinDCX key - then retry. Mirrors web self-heal.
-        if "no such column" not in str(e) or "exchange" not in str(e):
-            raise
+    rows = None
+    for _ in range(4):
         try:
-            db.query(EXCHANGE_COLUMN_DDL)
-        except RuntimeError as e2:
-            if "duplicate column" not in str(e2):
+            rows = db.query(sql)
+            break
+        except RuntimeError as e:
+            msg = str(e)
+            if "no such column" in msg and "exchange" in msg:
+                _ignore_dup(db, EXCHANGE_COLUMN_DDL)
+            elif "no such table: notification_prefs" in msg:
+                db.query(_PREFS_DDL)
+            elif "no such column" in msg and "allow_shorting" in msg:
+                _ignore_dup(db, _ALLOW_SHORTING_DDL)
+            else:
                 raise
+    if rows is None:
         rows = db.query(sql)
     eligible = [r for r in rows if r.get("api_key_enc") and r.get("secret_enc")]
 
-    # One batched query for every active user's strategies instead of one D1 REST call
-    # per user (N+1) - chunked to keep any single IN(...) list bounded.
+    # Batched query for active users' strategies, chunked <= 90 to stay under D1's 100-param limit.
     uids = [r["user_id"] for r in eligible]
     strats_by_uid: dict[str, list[dict]] = {uid: [] for uid in uids}
-    for batch in _chunked(uids, 200):
+    for batch in _chunked(uids, 90):
         placeholders = ",".join("?" for _ in batch)
         strat_rows = db.query(
             f"""select user_id, template, market, params, enabled, weight from user_strategies
@@ -98,17 +157,29 @@ def active_users(db: D1) -> list[dict]:
     out = []
     for r in eligible:
         uid = r["user_id"]
-        strats = strats_by_uid.get(uid, [])
+        try:
+            strats = []
+            for s in strats_by_uid.get(uid, []):
+                parsed_params = json.loads(s["params"]) if s.get("params") else None
+                strats.append({**s, "enabled": bool(s["enabled"]), "params": parsed_params})
+            api_key = crypto.decrypt(r["api_key_enc"])
+            secret = crypto.decrypt(r["secret_enc"])
+        except Exception as e:
+            logging.getLogger("store").error("skipping unreadable user %s: %s", uid[:8], e)
+            try:
+                heartbeat(db, uid, "Stored credentials or strategy config unreadable — please re-save in Account.")
+            except Exception:
+                pass
+            continue
         out.append({
             "user_id": uid,
             "exchange": (r.get("exchange") or "coindcx").lower(),
             "tier": _effective_tier(r),
             "live": bool(r["live"]),
-            "strategies": [{**s, "enabled": bool(s["enabled"]),
-                            "params": __import__("json").loads(s["params"]) if s.get("params") else None}
-                           for s in strats],
-            "api_key": crypto.decrypt(r["api_key_enc"]),
-            "secret": crypto.decrypt(r["secret_enc"]),
+            "allow_shorting": bool(r.get("allow_shorting")),
+            "strategies": strats,
+            "api_key": api_key,
+            "secret": secret,
         })
     return out
 
@@ -125,11 +196,14 @@ _CONTROL_DDL = """create table if not exists supervisor_control (
   updated_at          text not null default (datetime('now'))
 )"""
 
+_LEASE_DDL = """create table if not exists supervisor_lease (
+  id         text primary key default 'singleton',
+  owner_id   text not null,
+  expires_at integer not null
+)"""
+
 
 def _with_control_table(db: D1, fn):
-    """Run fn, creating supervisor_control on first miss and retrying. schema.sql is applied
-    by hand, so a deployed D1 may predate this table; the DDL is idempotent + byte-identical
-    to schema.sql (mirrors web/lib/queries.ts withSupervisorTable)."""
     try:
         return fn()
     except RuntimeError as e:
@@ -139,23 +213,62 @@ def _with_control_table(db: D1, fn):
         return fn()
 
 
+def _with_lease_table(db: D1, fn):
+    try:
+        return fn()
+    except RuntimeError as e:
+        if "no such table: supervisor_lease" not in str(e):
+            raise
+        db.query(_LEASE_DDL)
+        return fn()
+
+
+def acquire_lease(db: D1, owner_id: str, ttl_s: int = 120) -> bool:
+    """Single-leader lease in D1 so overlapping rolling Daemon containers never double-trade."""
+    now = int(time.time())
+    exp = now + ttl_s
+    rows = _with_lease_table(
+        db,
+        lambda: db.query(
+            """insert into supervisor_lease(id, owner_id, expires_at) values ('singleton', ?, ?)
+               on conflict(id) do update set owner_id=excluded.owner_id, expires_at=excluded.expires_at
+               where supervisor_lease.owner_id = excluded.owner_id or supervisor_lease.expires_at < ?
+               returning owner_id""",
+            [owner_id, exp, now],
+        ),
+    )
+    return bool(rows and rows[0].get("owner_id") == owner_id)
+
+
+def release_lease(db: D1, owner_id: str) -> None:
+    try:
+        _with_lease_table(
+            db,
+            lambda: db.query(
+                "delete from supervisor_lease where id = 'singleton' and owner_id = ?",
+                [owner_id],
+            ),
+        )
+    except Exception as e:
+        logging.getLogger("store").warning("lease release failed: %s", e)
+
+
 def read_control(db: D1) -> dict:
-    """Desired supervisor regime written by the admin console: {desired_state, restart_seq}.
-    Defaults to running/0 when no row exists yet (fresh install / table just created)."""
+    """Desired supervisor regime written by the admin console."""
     rows = _with_control_table(db, lambda: db.query(
-        "select desired_state, restart_seq from supervisor_control where id = 'singleton'"))
+        "select desired_state, restart_seq, applied_restart_seq from supervisor_control where id = 'singleton'"))
     if not rows:
-        return {"desired_state": "running", "restart_seq": 0}
+        return {"desired_state": "running", "restart_seq": 0, "applied_restart_seq": 0}
     r = rows[0]
-    return {"desired_state": r.get("desired_state") or "running",
-            "restart_seq": int(r.get("restart_seq") or 0)}
+    return {
+        "desired_state": r.get("desired_state") or "running",
+        "restart_seq": int(r.get("restart_seq") or 0),
+        "applied_restart_seq": int(r.get("applied_restart_seq") or 0),
+    }
 
 
 def write_status(db: D1, state: str, engines: int, applied_restart_seq: int,
                  error: str | None = None) -> None:
-    """Observed supervisor status for the admin page's Supervisor card. Touches only the
-    status columns on conflict, so the app's desired_state/restart_seq are left intact (and
-    a fresh insert leaves them at their running/0 defaults)."""
     _with_control_table(db, lambda: db.query(
         """insert into supervisor_control
              (id, state, engines, applied_restart_seq, last_heartbeat, last_error, updated_at)
@@ -182,16 +295,31 @@ def _chunked(seq, n):
         yield seq[i:i + n]
 
 
-# Last-published positions signature per user, so an unchanged position set skips the
-# delete+reinsert D1 round trips on a cycle where nothing moved. Lost on supervisor restart
-# (self-heals with one redundant write, no correctness impact). Not applied to
-# equity_snapshots - the dashboard's equity chart expects one point per poll tick.
+_hydrated_users: set[str] = set()
+_published_coids: dict[str, set[str]] = {}
 _last_positions_sig: dict[str, tuple] = {}
+_last_meta_sig: dict[str, tuple] = {}
+_last_equity_state: dict[str, tuple[float, float, int, float]] = {}  # uid -> (eq, unr, trades_today, monotonic_ts)
+_last_prune_at = 0.0
+
+
+def mark_user_ready(user_id: str) -> None:
+    _hydrated_users.add(user_id)
+
+
+def reset_user_cache(user_id: str) -> None:
+    _hydrated_users.discard(user_id)
+    _published_coids.pop(user_id, None)
+    _last_positions_sig.pop(user_id, None)
+    _last_meta_sig.pop(user_id, None)
+    _last_equity_state.pop(user_id, None)
 
 
 def _positions_sig(positions: list[dict]) -> tuple:
     return tuple(sorted(
-        (p["strategy"], p["market"], p["qty"], p["avg_price"]) for p in positions
+        (p["strategy"], p["market"], p["qty"], p["avg_price"],
+         float(p.get("peak_price", 0.0) or 0.0), int(p.get("entry_ts", 0) or 0))
+        for p in positions
     ))
 
 
@@ -200,32 +328,203 @@ _EQUITY_INSERT = (
     " values (?,?,?,?,?,?)"
 )
 
+_ENGINE_META_DDL = """create table if not exists engine_meta (
+  user_id    text not null references user(id) on delete cascade,
+  key        text not null,
+  value      text not null,
+  updated_at text not null default (datetime('now')),
+  primary key (user_id, key)
+)"""
+
+
+def _ensure_positions_cols(db: D1) -> None:
+    _ignore_dup(db, "alter table positions add column peak_price real not null default 0")
+    _ignore_dup(db, "alter table positions add column entry_ts integer not null default 0")
+
+
+def _with_engine_meta(db: D1, fn):
+    try:
+        return fn()
+    except RuntimeError as e:
+        if "no such table: engine_meta" not in str(e):
+            raise
+        db.query(_ENGINE_META_DDL)
+        return fn()
+
 
 def _insert_equity_snapshot(db: D1, params: list) -> None:
-    """Write one snapshot, self-healing the unrealized_pnl column on a D1 predating migration
-    0004 that still lacks it. Without this the insert throws every cycle, so no new snapshot
-    lands and the dashboard's book equity appears stuck at its last value. Idempotent: an add
-    that already ran (duplicate column) is ignored, then the insert is retried."""
     try:
         db.query(_EQUITY_INSERT, params)
     except RuntimeError as e:
         if "no such column: unrealized_pnl" not in str(e):
             raise
-        try:
-            db.query("alter table equity_snapshots add column unrealized_pnl real not null default 0")
-        except RuntimeError as e2:
-            if "duplicate column" not in str(e2):
-                raise
+        _ignore_dup(db, "alter table equity_snapshots add column unrealized_pnl real not null default 0")
         db.query(_EQUITY_INSERT, params)
 
 
-def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict], equity: dict) -> None:
+def _should_write_equity(user_id: str, equity: dict) -> bool:
+    now = time.monotonic()
+    prev = _last_equity_state.get(user_id)
+    eq = float(equity["equity"])
+    unr = float(equity["unrealized_pnl"])
+    tt = int(equity["trades_today"])
+    if prev is None:
+        return True
+    p_eq, p_unr, p_tt, p_ts = prev
+    if tt != p_tt:
+        return True
+    if abs(eq - p_eq) / max(1.0, abs(p_eq)) >= 0.001:
+        return True
+    if abs(unr - p_unr) >= 1.0:
+        return True
+    return (now - p_ts) >= _EQUITY_SNAPSHOT_INTERVAL
+
+
+def hydrate_user_db(db: D1, user_id: str, db_path: Path) -> bool:
+    """Rebuild local bot.db from D1 when running on an ephemeral container filesystem.
+    Restores orders (idempotency & daily stats), open positions (qty, avg_price,
+    peak_price, entry_ts), and meta (equity_peak, sleeve_peak, cooldowns, ladders)."""
+    if db_path.exists():
+        mark_user_ready(user_id)
+        return False
+
+    trades = db.query(
+        """select client_order_id, ts, strategy, market, side, qty, price, notional,
+                  status, dry_run, realized_pnl, tds
+           from trades where user_id = ? order by ts desc limit 1000""",
+        [user_id],
+    )
+    try:
+        positions = db.query(
+            "select strategy, market, qty, avg_price, peak_price, entry_ts from positions where user_id = ? and qty != 0",
+            [user_id],
+        )
+    except RuntimeError as e:
+        if "no such column" not in str(e):
+            raise
+        _ensure_positions_cols(db)
+        positions = db.query(
+            "select strategy, market, qty, avg_price, peak_price, entry_ts from positions where user_id = ? and qty != 0",
+            [user_id],
+        )
+    meta_rows = _with_engine_meta(
+        db,
+        lambda: db.query("select key, value from engine_meta where user_id = ?", [user_id]),
+    )
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = db_path.with_suffix(".db.tmp")
+    tmp.unlink(missing_ok=True)
+    con = sqlite3.connect(tmp)
+    try:
+        con.executescript(
+            """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS signals (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts        TEXT NOT NULL,
+                strategy  TEXT NOT NULL,
+                market    TEXT NOT NULL,
+                action    TEXT NOT NULL,
+                price     REAL,
+                meta      TEXT
+            );
+            CREATE TABLE IF NOT EXISTS orders (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_order_id TEXT NOT NULL UNIQUE,
+                ts              TEXT NOT NULL,
+                strategy        TEXT NOT NULL,
+                market          TEXT NOT NULL,
+                side            TEXT NOT NULL,
+                qty             REAL NOT NULL,
+                price           REAL NOT NULL,
+                notional        REAL NOT NULL,
+                status          TEXT NOT NULL,
+                dry_run         INTEGER NOT NULL,
+                exchange_order_id TEXT,
+                realized_pnl    REAL NOT NULL DEFAULT 0,
+                tds             REAL NOT NULL DEFAULT 0,
+                response        TEXT,
+                day             TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_orders_status_day ON orders(status, day);
+            CREATE TABLE IF NOT EXISTS positions (
+                strategy   TEXT NOT NULL,
+                market     TEXT NOT NULL,
+                qty        REAL NOT NULL DEFAULT 0,
+                avg_price  REAL NOT NULL DEFAULT 0,
+                peak_price REAL NOT NULL DEFAULT 0,
+                entry_ts   INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (strategy, market)
+            );
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value REAL NOT NULL
+            );
+            """
+        )
+        for t in reversed(trades):
+            ts = str(t["ts"])
+            con.execute(
+                """INSERT OR IGNORE INTO orders
+                     (client_order_id, ts, strategy, market, side, qty, price, notional,
+                      status, dry_run, realized_pnl, tds, day)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (t["client_order_id"], ts, t["strategy"], t["market"], t["side"],
+                 t["qty"], t["price"], t["notional"], t["status"], int(t["dry_run"]),
+                 t["realized_pnl"], t["tds"], ts[:10]),
+            )
+        for p in positions:
+            con.execute(
+                """INSERT OR REPLACE INTO positions(strategy, market, qty, avg_price, peak_price, entry_ts)
+                   VALUES (?,?,?,?,?,?)""",
+                (p["strategy"], p["market"], p["qty"], p["avg_price"],
+                 float(p.get("peak_price") or p["avg_price"]), int(p.get("entry_ts") or 0)),
+            )
+        for m in meta_rows:
+            try:
+                val = float(m["value"])
+            except (TypeError, ValueError):
+                continue
+            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)", (m["key"], val))
+        con.commit()
+    finally:
+        con.close()
+
+    if os.name == "posix":
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, db_path)
+
+    _published_coids[user_id] = {t["client_order_id"] for t in trades}
+    _last_positions_sig[user_id] = _positions_sig([
+        {"strategy": p["strategy"], "market": p["market"], "qty": p["qty"],
+         "avg_price": p["avg_price"],
+         "peak_price": float(p.get("peak_price") or p["avg_price"]),
+         "entry_ts": int(p.get("entry_ts") or 0)}
+        for p in positions
+    ])
+    _last_meta_sig[user_id] = tuple(sorted((m["key"], str(m["value"])) for m in meta_rows))
+    mark_user_ready(user_id)
+    logging.getLogger("store").info(
+        "hydrated %s from D1: %d orders, %d positions, %d meta keys",
+        user_id[:8], len(trades), len(positions), len(meta_rows),
+    )
+    return True
+
+
+def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
+            equity: dict, meta: dict[str, float] | None = None) -> None:
     """Upsert the read model from a user's engine SQLite projection.
-    Multi-row INSERTs keep the REST round-trips bounded (D1 is one statement per call)."""
+    Chunked to stay strictly <= 100 D1 bound parameters per statement."""
+    global _last_prune_at
+
+    known_coids = _published_coids.setdefault(user_id, set())
+    pending_trades = [t for t in trades if t["coid"] not in known_coids]
     new_coids: set[str] = set()
-    for batch in _chunked(trades, 50):
+    # 14 bound params per row -> max 7 rows/batch = 98 params (<= 100 D1 limit).
+    for batch in _chunked(pending_trades, 7):
         params = []
-        for t in batch:  # 14 columns id..ts
+        for t in batch:
             params += [str(uuid.uuid4()), user_id, t["coid"], t["strategy"], t["market"],
                        t["side"], t["qty"], t["price"], t["notional"], t["status"],
                        int(t["dry_run"]), t["pnl"], t["tds"], t["ts"]]
@@ -237,40 +536,95 @@ def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict], equ
             params,
         )
         new_coids.update(r["client_order_id"] for r in rows or [])
-    # Email only the just-recorded fills (RETURNING skips re-published trades).
+        known_coids.update(t["coid"] for t in batch)
+    if len(known_coids) > 1000:
+        _published_coids[user_id] = {t["coid"] for t in trades}
+
     if new_coids:
         _notify_trades(user_id, [t for t in trades if t["coid"] in new_coids])
 
     sig = _positions_sig(positions)
-    if _last_positions_sig.get(user_id) != sig:
+    # Never wipe D1 positions if this user's local DB wasn't hydrated yet.
+    if _last_positions_sig.get(user_id) != sig and (positions or user_id in _hydrated_users):
         db.query("delete from positions where user_id = ?", [user_id])
-        for batch in _chunked(positions, 50):
+        # 7 bound params per row -> max 14 rows/batch = 98 params (<= 100 D1 limit).
+        for batch in _chunked(positions, 14):
             params = []
             for p in batch:
-                params += [user_id, p["strategy"], p["market"], p["qty"], p["avg_price"]]
-            db.query(
-                "insert into positions(user_id,strategy,market,qty,avg_price) values "
-                + ",".join("(?,?,?,?,?)" for _ in batch),
-                params,
-            )
+                params += [user_id, p["strategy"], p["market"], p["qty"], p["avg_price"],
+                           float(p.get("peak_price", 0.0) or 0.0), int(p.get("entry_ts", 0) or 0)]
+            try:
+                db.query(
+                    "insert into positions(user_id,strategy,market,qty,avg_price,peak_price,entry_ts) values "
+                    + ",".join("(?,?,?,?,?,?,?)" for _ in batch),
+                    params,
+                )
+            except RuntimeError as e:
+                if "no such column" not in str(e):
+                    raise
+                _ensure_positions_cols(db)
+                db.query(
+                    "insert into positions(user_id,strategy,market,qty,avg_price,peak_price,entry_ts) values "
+                    + ",".join("(?,?,?,?,?,?,?)" for _ in batch),
+                    params,
+                )
         _last_positions_sig[user_id] = sig
 
-    _insert_equity_snapshot(db, [
-        user_id, equity["equity"], equity["free"], equity["unrealized_pnl"],
-        equity["realized_today"], equity["trades_today"],
-    ])
+    if meta is not None:
+        meta_sig = tuple(sorted((str(k), str(v)) for k, v in meta.items()))
+        if _last_meta_sig.get(user_id) != meta_sig:
+            items = list(meta.items())
+            _with_engine_meta(
+                db, lambda: db.query("delete from engine_meta where user_id = ?", [user_id])
+            )
+            # 3 bound params per row -> max 30 rows/batch = 90 params.
+            for batch in _chunked(items, 30):
+                params = []
+                for k, v in batch:
+                    params += [user_id, str(k), str(v)]
+                _with_engine_meta(
+                    db,
+                    lambda b=batch, p=params: db.query(
+                        "insert into engine_meta(user_id,key,value) values "
+                        + ",".join("(?,?,?)" for _ in b),
+                        p,
+                    ),
+                )
+            _last_meta_sig[user_id] = meta_sig
+
+    if _should_write_equity(user_id, equity):
+        _insert_equity_snapshot(db, [
+            user_id, equity["equity"], equity["free"], equity["unrealized_pnl"],
+            equity["realized_today"], equity["trades_today"],
+        ])
+        _last_equity_state[user_id] = (
+            float(equity["equity"]),
+            float(equity["unrealized_pnl"]),
+            int(equity["trades_today"]),
+            time.monotonic(),
+        )
+
+    now_mono = time.monotonic()
+    if now_mono - _last_prune_at >= 86_400:
+        _last_prune_at = now_mono
+        try:
+            db.query(
+                "delete from equity_snapshots where ts < datetime('now', ?)",
+                [f"-{_EQUITY_RETENTION_DAYS} days"],
+            )
+        except Exception as e:
+            logging.getLogger("store").warning("equity_snapshots prune failed: %s", e)
 
 
 def _notify_trades(user_id: str, trades: list[dict]) -> None:
-    """POST new fills to the web app so it emails the user (buy/sell). Never raises.
-    Skipped when STRATTICE_URL / INTERNAL_API_KEY aren't set (like notify.py log-only mode)."""
+    """POST new fills to the web app so it emails/messages the user. Never raises."""
     base = (os.getenv("STRATTICE_URL") or os.getenv("BETTER_AUTH_URL") or "").rstrip("/")
     key = os.getenv("INTERNAL_API_KEY")
     if not (base and key):
         return
     for t in trades:
         try:
-            requests.post(
+            r = requests.post(
                 f"{base}/api/internal/notify",
                 headers={"x-internal-key": key},
                 json={"userId": user_id, "side": t["side"], "market": t["market"],
@@ -278,5 +632,7 @@ def _notify_trades(user_id: str, trades: list[dict]) -> None:
                       "strategy": t.get("strategy"), "dryRun": bool(t["dry_run"])},
                 timeout=15,
             )
+            r.raise_for_status()
         except Exception as e:  # noqa: BLE001 - notifications must never break publish
-            logging.getLogger("store").error("trade notify failed: %s", e)
+            from bot.reliability import scrub
+            logging.getLogger("store").error("trade notify failed: %s", scrub(str(e)))

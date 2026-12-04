@@ -55,4 +55,6 @@ jobs:
           python entitlements.py
 
       - name: Worker -> engine boot (both exchanges)
-        run: python strattice/worker/selfcheck.py
+        run: |
+          python strattice/worker/selfcheck.py
+          python strattice/worker/test_hardening.py

@@ -120,7 +120,7 @@ def import_history(db: store.D1, uid: str, bot_db: Path) -> None:
             """select client_order_id,strategy,market,side,qty,price,notional,status,
                       dry_run,realized_pnl,tds,ts from orders order by ts"""
         ).fetchall()
-        for batch in store._chunked(orders, 50):
+        for batch in store._chunked(orders, 7):
             params = []
             for o in batch:  # 14 columns id..ts, same as store.publish
                 params += [str(uuid.uuid4()), uid, o["client_order_id"], o["strategy"],
@@ -137,7 +137,7 @@ def import_history(db: store.D1, uid: str, bot_db: Path) -> None:
         pos = con.execute(
             "select strategy,market,qty,avg_price from positions where qty != 0").fetchall()
         db.query("delete from positions where user_id = ?", [uid])
-        for batch in store._chunked(pos, 50):
+        for batch in store._chunked(pos, 14):
             params = []
             for p in batch:
                 params += [uid, p["strategy"], p["market"], p["qty"], p["avg_price"]]
@@ -169,7 +169,7 @@ def import_history(db: store.D1, uid: str, bot_db: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--email", default="saranshbangad@gmail.com")
+    ap.add_argument("--email", required=True, help="owner account email")
     ap.add_argument("--name", default=None, help="display name for the user row")
     ap.add_argument("--label", default="migrated", help="exchange_credentials.key_label")
     ap.add_argument("--bot-db", type=Path, default=None,

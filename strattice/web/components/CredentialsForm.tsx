@@ -1,7 +1,10 @@
 "use client";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveCredentialsAction } from "@/app/actions";
+import {
+  saveCredentialsAction,
+  removeCredentialsAction,
+} from "@/app/actions";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
 import { EXCHANGES, EXCHANGE_META, type Exchange } from "@/lib/exchanges";
@@ -53,6 +56,7 @@ export function CredentialsForm({
   // Already-linked users land on a "Replace keys?" button, not the raw form -
   // a fat-fingered submit shouldn't be one click away from overwriting a working key.
   const [showForm, setShowForm] = useState(!linked);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [exchange, setExchange] = useState<Exchange>(linkedExchange);
   const toast = useToast();
   const formRef = useRef<HTMLFormElement>(null);
@@ -84,15 +88,60 @@ export function CredentialsForm({
     });
   }
 
+  function removeKeys() {
+    start(async () => {
+      try {
+        await removeCredentialsAction();
+        setConfirmRemove(false);
+        setShowForm(true);
+        toast("API keys removed and bot stopped", "success");
+        router.refresh();
+      } catch (err: any) {
+        toast(err?.message ?? "Couldn't remove keys. Please try again.", "error");
+      }
+    });
+  }
+
   if (linked && !showForm) {
     return (
-      <button
-        type="button"
-        onClick={() => setShowForm(true)}
-        className="mt-4 rounded-md bg-white/5 px-3 py-1.5 text-sm font-medium text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        Replace keys or switch exchange
-      </button>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setShowForm(true)}
+          className="rounded-md bg-white/5 px-3 py-1.5 text-sm font-medium text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          Replace keys or switch exchange
+        </button>
+        {!confirmRemove ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setConfirmRemove(true)}
+            className="rounded-md bg-loss/10 px-3 py-1.5 text-sm font-medium text-loss transition-colors hover:bg-loss/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:opacity-50"
+          >
+            Remove keys
+          </button>
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={pending}
+              onClick={removeKeys}
+              className="rounded-md bg-loss px-3 py-1.5 text-sm font-medium text-white transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:opacity-50"
+            >
+              {pending ? "Removing…" : "Confirm remove"}
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setConfirmRemove(false)}
+              className="rounded-md px-2.5 py-1.5 text-sm text-muted hover:text-fg"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
     );
   }
 
