@@ -7,11 +7,11 @@ const GUARANTEES: [string, string][] = [
   ["withdrawals", "Disabled on the key you create - we can't move money out."],
   [
     "default mode",
-    "DRY_RUN. No live order until you explicitly flip the switch.",
+    "Practice Mode. Zero real money traded until you explicitly switch it on.",
   ],
   [
     "exit",
-    "Kill switch stops all trading at the next poll. Delete keys anytime.",
+    "One-click stop pauses new trades within a minute. Delete your keys anytime.",
   ],
 ];
 
@@ -20,8 +20,8 @@ export function AuthPanel() {
     <div className="hidden lg:block">
       <div className="overflow-hidden card">
         <div className="flex items-center justify-between px-4 py-2.5">
-          <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-faint">
-            what_you_agree_to
+          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
+            Your safety guarantees
           </span>
           <span className="font-mono text-[11px] text-muted">nothing else</span>
         </div>

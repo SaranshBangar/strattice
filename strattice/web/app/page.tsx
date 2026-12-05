@@ -67,7 +67,7 @@ const PIPELINE: [string, string, string[]][] = [
   [
     "executor",
     "One order path for everything. Idempotent order ids survive restarts; protective exits override the strategy's own signal.",
-    ["hard stop-loss", "take-profit / ATR trail", "DRY_RUN honored"],
+    ["hard stop-loss", "take-profit / trailing stop", "Practice Mode first"],
   ],
   ["your exchange", "The order lands on your own CoinDCX or Binance account, placed with your key. Fills, fees, P&L and TDS are persisted per trade.", []],
 ];
@@ -88,7 +88,7 @@ const FEATURES: [string, string][] = [
   ["Build your own", "Compose entry rules from indicator blocks and backtest while you design."],
   ["Full analytics dashboard", "Equity curve, drawdown, daily P&L, win rate, per-strategy breakdown."],
   ["Hands-off, entry to exit", "The bot buys, manages and sells on its own - hard stops, trailing exits, daily loss limits and a kill switch watch every position 24/7."],
-  ["DRY_RUN first", "Realistic paper fills with fees and TDS before a single rupee goes live."],
+  ["Practice Mode first", "Realistic virtual trades with fees and TDS before a single rupee goes live."],
 ];
 
 const FAQ: [string, string][] = [
@@ -110,11 +110,11 @@ const FAQ: [string, string][] = [
   ],
   [
     "Can I try it without risking anything?",
-    "That's the default. New bots run in DRY_RUN: the engine simulates fills at real prices, including fees, GST and TDS, so the dashboard numbers are honest. You flip to live explicitly, and only when you choose to.",
+    "That's the default. New bots start in Practice Mode: the engine simulates trades at real prices, including fees, GST and TDS, so your dashboard numbers are honest. You switch to real money explicitly, and only when you choose to.",
   ],
   [
     "Can I stop instantly?",
-    "Turn the bot off from your account page and no new entries are placed from the next poll. One honest detail: a strategy disabled while holding a position keeps managing that position's exit until it's flat. Abandoning an open trade would be worse.",
+    "Turn the bot off from your account page and no new trades start (takes effect within a minute). One honest detail: a strategy disabled while holding an open trade keeps managing that trade until it closes cleanly.",
   ],
   [
     "Why is it free?",
@@ -152,7 +152,7 @@ export default function Home() {
             on its own. No charts to watch, no orders to place.
           </p>
           <HeroCta />
-          <p className="mt-4 font-mono text-[11px] uppercase tracking-wider text-faint">no card · withdrawals stay disabled · DRY_RUN by default</p>
+          <p className="mt-4 font-mono text-[11px] uppercase tracking-wider text-faint">no card · withdrawals stay disabled · Practice Mode by default</p>
           <a
             href="#learn"
             className="mt-3 inline-block text-sm text-dim underline decoration-line underline-offset-4 transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -428,7 +428,7 @@ export default function Home() {
       <Reveal className="!mt-12">
         <section className="card relative overflow-hidden px-6 py-12 text-center sm:px-10">
           <div className="relative">
-            <p className="eyebrow">Start in DRY_RUN</p>
+            <p className="eyebrow">Start in Practice Mode</p>
             <h2 className="mx-auto mt-3 max-w-xl font-display text-3xl font-bold leading-tight tracking-tight">
               Watch a strategy trade your account without spending a rupee.
             </h2>

@@ -630,7 +630,7 @@ export function StrategyBuilder({
             close, long-only, net of ~{friction}% round-trip friction (fee +
             GST{friction >= 1 ? " + TDS" : ""}). A strategy that only wins on one window is probably fit
             to noise - look for consistency. Past performance never guarantees
-            future results; start in DRY_RUN.
+            future results; start in Practice Mode.
           </p>
         </div>
       </div>

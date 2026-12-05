@@ -462,3 +462,45 @@ export async function adminRestartSupervisorAction() {
   await q.requestSupervisorRestart();
   revalidatePath("/admin");
 }
+
+/** One-click onboarding helper: ensures at least one starter strategy is enabled
+ *  (adding Bollinger Breakout on BTC if none exist) and turns the bot ON in safe
+ *  Practice Mode (live=false). */
+export async function quickStartPracticeAction(): Promise<{
+  addedStarter: boolean;
+  exchangeLabel: string;
+}> {
+  const userId = await requireUserId();
+  const [creds, strategies] = await Promise.all([
+    q.credentialsLinked(userId),
+    q.listStrategies(userId),
+  ]);
+  if (!creds.linked) {
+    throw new Error("Connect your CoinDCX or Binance account first.");
+  }
+
+  let addedStarter = false;
+  if (strategies.filter((s) => s.enabled).length === 0) {
+    const existing = strategies.find((s) => s.template === "bb_breakout");
+    if (existing) {
+      await q.setStrategyEnabled(userId, existing.id, true);
+    } else {
+      const prepared = prepareStrategyInsert(
+        "bb_breakout",
+        marketFor(creds.exchange, "I-BTC_INR"),
+        null,
+      );
+      await q.addStrategy(userId, prepared.template, prepared.market, prepared.params);
+      addedStarter = true;
+    }
+  }
+
+  await q.setBotState(userId, { active: true, live: false });
+  revalidatePath("/account");
+  revalidatePath("/strategies");
+  revalidatePath("/dashboard");
+  return {
+    addedStarter,
+    exchangeLabel: EXCHANGE_META[creds.exchange].label,
+  };
+}

@@ -1,8 +1,10 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { getUser } from "@/lib/session";
 import * as q from "@/lib/queries";
 import { BotControls } from "@/components/BotControls";
 import { CredentialsForm } from "@/components/CredentialsForm";
+import { QuickStartButton } from "@/components/QuickStartButton";
 import { TourButton } from "@/components/TourButton";
 import { GUARDRAILS } from "@/lib/risk";
 import { EXCHANGE_META } from "@/lib/exchanges";
@@ -58,11 +60,18 @@ export default async function AccountPage() {
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_300px]">
         <div className="space-y-6">
           <section className="card p-5">
-            <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
-              Exchange API keys
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
+                Step 1 · Connect your exchange
+              </h2>
+              {creds.linked && (
+                <span className="rounded-sm bg-gain/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-gain">
+                  Done
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-xs text-muted">
-              Your bot trades on the exchange whose keys you link here - CoinDCX
+              Your bot trades on whichever exchange you link here — CoinDCX
               (INR pairs) or Binance (USDT pairs).
             </p>
 
@@ -97,6 +106,32 @@ export default async function AccountPage() {
             <CredentialsForm linked={creds.linked} exchange={creds.exchange} />
           </section>
 
+          {creds.linked && (!bot.active || enabledStrategies === 0) && (
+            <section className="card border border-accent/30 bg-accent/5 p-5">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="font-display text-sm font-semibold tracking-tight text-fg">
+                    Ready to start practicing in 1 click
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-muted">
+                    {enabledStrategies === 0
+                      ? "We'll add a proven Bitcoin starter strategy and turn your bot ON using virtual money — zero real funds at risk."
+                      : "Your strategy is ready. Turn your Practice Mode bot ON and watch live virtual trades on your Dashboard."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  <QuickStartButton hasStrategies={enabledStrategies > 0} />
+                  <Link
+                    href="/strategies"
+                    className="text-xs font-medium text-accent underline-offset-2 hover:underline"
+                  >
+                    Pick strategies myself →
+                  </Link>
+                </div>
+              </div>
+            </section>
+          )}
+
           <BotControls
             initial={{ active: !!bot.active, live: !!bot.live }}
             linked={creds.linked}
@@ -108,8 +143,8 @@ export default async function AccountPage() {
         <aside className="space-y-6">
           <div className="overflow-hidden card">
             <div className="bg-white/[0.03] px-4 py-2.5">
-              <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-faint">
-                what_happens_to_your_key
+              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
+                How your keys stay safe
               </span>
             </div>
             <dl>
@@ -123,8 +158,8 @@ export default async function AccountPage() {
               ))}
             </dl>
             <p className="bg-white/[0.03] px-4 py-2.5 font-mono text-[11px] leading-relaxed text-faint">
-              turning the bot off stops new entries at the next poll; open
-              positions are still managed to their exit.
+              Turning the bot off stops new trades within a minute; any open
+              trade is still safely managed until it closes.
             </p>
           </div>
 
@@ -132,8 +167,8 @@ export default async function AccountPage() {
               page as the switch that arms them. */}
           <div className="overflow-hidden card">
             <div className="bg-white/[0.03] px-4 py-2.5">
-              <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-faint">
-                enforced_guardrails
+              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
+                Built-in safety limits
               </span>
             </div>
             <dl>
@@ -147,8 +182,8 @@ export default async function AccountPage() {
               ))}
             </dl>
             <p className="bg-white/[0.03] px-4 py-2.5 font-mono text-[11px] leading-relaxed text-faint">
-              enforced in the executor before every order - not settings you can
-              forget to turn on.
+              Checked automatically before every trade — you don&apos;t need to
+              remember to turn them on.
             </p>
           </div>
         </aside>

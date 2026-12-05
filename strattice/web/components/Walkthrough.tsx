@@ -21,7 +21,7 @@ const STEPS: Step[] = [
   {
     icon: <IconSpark />,
     title: "Welcome to Strattice",
-    body: "Automated trading strategies that run on your own exchange account - CoinDCX or Binance. It's non-custodial - we never hold your funds, and you keep control of the keys.",
+    body: "Automated trading strategies that run on your own CoinDCX or Binance account. Your money stays safely in your exchange account — we never hold your funds.",
   },
   {
     icon: <IconKey />,
@@ -40,7 +40,7 @@ const STEPS: Step[] = [
   {
     icon: <IconPower />,
     title: "Flip the bot on",
-    body: "Turn the bot on from Account. It starts in DRY_RUN - simulated orders only. Switch to LIVE when you've reviewed the trades and you're ready.",
+    body: "Launch your bot with 1 click from Account. It starts in Practice Mode with virtual money — switch to Real Money only when you're happy with the results.",
     href: "/account",
     cta: "Bot controls",
   },
