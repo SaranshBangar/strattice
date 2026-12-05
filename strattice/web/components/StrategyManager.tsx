@@ -41,6 +41,7 @@ import {
 import { CoinLogo } from "@/components/CoinLogo";
 import { StrategyPreview } from "@/components/StrategyPreview";
 import { BestStrategyFinder } from "@/components/BestStrategyFinder";
+import { isFreeStarterTemplate } from "@/lib/pricing";
 import { StrategyAutoPick } from "@/components/StrategyAutoPick";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
@@ -109,6 +110,8 @@ export function StrategyManager({
   breakdown = [],
   allowShorting = false,
   exchange = "coindcx",
+  isPro = true,
+  pricingEnforced = false,
 }: {
   strategies: StrategyRow[];
   /** Per-strategy, per-market realized P&L (executed orders) for profit ranking. */
@@ -117,6 +120,8 @@ export function StrategyManager({
   allowShorting?: boolean;
   /** Linked exchange: coin pickers offer its markets (INR pairs on CoinDCX, USDT on Binance). */
   exchange?: Exchange;
+  isPro?: boolean;
+  pricingEnforced?: boolean;
 }) {
   const MARKETS = useMemo(() => marketsFor(exchange), [exchange]);
   const defaultMarket = (t: PickableTemplate) =>
@@ -292,7 +297,24 @@ export function StrategyManager({
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="eyebrow">01 · Pick a template - or build your own</h2>
+          {!isPro && (
+            <Link
+              href="/billing"
+              className="font-mono text-[11px] text-accent underline-offset-2 hover:underline"
+            >
+              {pricingEnforced
+                ? "Upgrade to Pro (₹199/mo) →"
+                : "Dec preview · Pro starts 1 Jan 2027 →"}
+            </Link>
+          )}
         </div>
+        {!isPro && (
+          <p className="mb-3 rounded-lg border border-accent/20 bg-accent/5 px-3.5 py-2.5 text-xs text-muted">
+            {pricingEnforced
+              ? "Free tier includes Bollinger Breakout and Donchian Trend (1 active strategy max). Pro unlocks all 8 templates, Custom Builder, and unlimited active strategies."
+              : "All 8 templates and the Custom Builder are unlocked for everyone through December. Starting 1 Jan 2027, templates marked PRO require Strattice Pro (free for 1 year for early-access accounts)."}
+          </p>
+        )}
         <div
           className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
           role="radiogroup"
@@ -301,6 +323,7 @@ export function StrategyManager({
           {[...ACTIVE_TEMPLATES, ...EXPERIMENTAL_TEMPLATES].map((t) => {
             const m = STRATEGY_META[t];
             const active = t === tpl;
+            const proOnly = !isFreeStarterTemplate(t);
             return (
               <button
                 key={t}
@@ -321,10 +344,17 @@ export function StrategyManager({
                   >
                     {m.label}
                   </span>
-                  <span className="shrink-0 rounded-sm bg-inset px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-faint">
-                    {m.kind}
-                    {isShortCapable(t) && !allowShorting ? " · locked" : ""}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {proOnly && !isPro && (
+                      <span className="rounded-sm bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-accent">
+                        pro
+                      </span>
+                    )}
+                    <span className="rounded-sm bg-inset px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-faint">
+                      {m.kind}
+                      {isShortCapable(t) && !allowShorting ? " · locked" : ""}
+                    </span>
+                  </div>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-muted">
                   {m.blurb}
@@ -342,7 +372,7 @@ export function StrategyManager({
                 Build your own
               </span>
               <span className="shrink-0 rounded-sm bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-accent">
-                BUILDER
+                {!isPro ? "BUILDER · PRO" : "BUILDER"}
               </span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">
@@ -370,40 +400,49 @@ export function StrategyManager({
       <section className="overflow-hidden card">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <h2 className="eyebrow">02 · {meta.label} - config &amp; preview</h2>
-          <button
-            type="button"
-            disabled={
-              pending || selectedMarkets.length === 0 || !!ruleErr || shortLocked
-            }
-            onClick={() =>
-              run(
-                () =>
-                  addStrategiesAction(
-                    selectedMarkets.map((m) => ({
-                      template: tpl,
-                      market: m,
-                      // Short-capable templates always send the FULL param set so the
-                      // mandatory stop-loss/take-profit are explicit in the stored row
-                      // (the server refuses the add without them).
-                      params: tplShort
-                        ? JSON.stringify(paramValues)
-                        : customised
-                          ? JSON.stringify(diffs)
-                          : null,
-                    })),
-                  ),
-                `Added ${meta.label} to ${selectedMarkets.length} ${
-                  selectedMarkets.length === 1 ? "coin" : "coins"
-                }`,
-              )
-            }
-            className="inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {pending && <Spinner className="h-4 w-4" />}
-            {selectedMarkets.length > 1
-              ? `Add to ${selectedMarkets.length} coins`
-              : "Add strategy"}
-          </button>
+          {pricingEnforced && !isPro && !isFreeStarterTemplate(tpl) ? (
+            <Link
+              href="/billing"
+              className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi"
+            >
+              Unlock with Pro →
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={
+                pending || selectedMarkets.length === 0 || !!ruleErr || shortLocked
+              }
+              onClick={() =>
+                run(
+                  () =>
+                    addStrategiesAction(
+                      selectedMarkets.map((m) => ({
+                        template: tpl,
+                        market: m,
+                        // Short-capable templates always send the FULL param set so the
+                        // mandatory stop-loss/take-profit are explicit in the stored row
+                        // (the server refuses the add without them).
+                        params: tplShort
+                          ? JSON.stringify(paramValues)
+                          : customised
+                            ? JSON.stringify(diffs)
+                            : null,
+                      })),
+                    ),
+                  `Added ${meta.label} to ${selectedMarkets.length} ${
+                    selectedMarkets.length === 1 ? "coin" : "coins"
+                  }`,
+                )
+              }
+              className="inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {pending && <Spinner className="h-4 w-4" />}
+              {selectedMarkets.length > 1
+                ? `Add to ${selectedMarkets.length} coins`
+                : "Add strategy"}
+            </button>
+          )}
         </div>
 
         {/* pick one or more coins: this template gets added to every checked coin */}

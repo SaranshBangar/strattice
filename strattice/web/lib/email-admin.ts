@@ -147,6 +147,20 @@ export const STRATTICE_EMAIL_TEMPLATES: PredefinedEmailTemplate[] = [
     footerNote: "You can review your alert preferences anytime.",
     recommendedSegment: "suppressed",
   },
+  {
+    id: "new-year-pro-gift",
+    label: "New Year pricing & 1-year Pro gift",
+    description:
+      "Give early-access users a 1-month heads-up for 1 Jan 2027 Pro pricing and confirm their 1-year free Pro gift.",
+    kind: "promotional",
+    eyebrow: "EARLY ACCESS REWARD",
+    subject: "1 year of Strattice Pro is on us (new plans launch 1 Jan 2027)",
+    body:
+      "Thank you for being part of Strattice early access. As a token of appreciation, your account is receiving 1 full year of Strattice Pro completely free through 1 January 2028.\n\nEverything remains free for all users throughout December. Starting 1 January 2027, Strattice will introduce a simple Free vs. Pro split (₹199/mo, ₹999 for 6 months, or ₹1,499/yr): Free stays open for Practice Mode with Bollinger Breakout & Donchian Trend, while Pro unlocks Real Money execution, all 8 templates, the Custom Strategy Builder, and unlimited active strategies.\n\nNo card or action is needed from you to claim your free year.",
+    ctaLabel: "View Your Plan Status",
+    ctaUrl: "/billing",
+    footerNote: "Happy early trading, and thank you for building with us.",
+  },
 ];
 
 export const APPS_SCRIPT_SNIPPET = `function doPost(e) {

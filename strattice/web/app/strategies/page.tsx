@@ -10,6 +10,7 @@ import { StrategyManager } from "@/components/StrategyManager";
 import { StrategyQuiz } from "@/components/StrategyQuiz";
 import { DcaPreview } from "@/components/DcaPreview";
 import { DCA_META } from "@/lib/strategies";
+import { isPricingEnforced, isProTier } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,9 @@ export default async function StrategiesPage() {
     q.getAllowShorting(user.id),
     q.credentialsLinked(user.id),
   ]);
+
+  const pro = isProTier(tier.name);
+  const enforced = isPricingEnforced();
 
   return (
     <div className="space-y-6">
@@ -41,9 +45,19 @@ export default async function StrategiesPage() {
           <span className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs text-muted">
             {tier.tradesPerDay} trades/day
           </span>
-          <span className="rounded-md bg-gain/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-gain">
-            all templates free
-          </span>
+          {pro ? (
+            <span className="rounded-md bg-gain/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-gain">
+              pro · all unlocked
+            </span>
+          ) : !enforced ? (
+            <span className="rounded-md bg-accent/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-accent">
+              free preview · jan 1 launch
+            </span>
+          ) : (
+            <span className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs uppercase tracking-wider text-muted">
+              free · 2 starter templates
+            </span>
+          )}
         </div>
       </div>
       {strategies.length === 0 && (
@@ -60,6 +74,8 @@ export default async function StrategiesPage() {
         breakdown={breakdown}
         allowShorting={allowShorting}
         exchange={creds.exchange}
+        isPro={pro}
+        pricingEnforced={enforced}
       />
 
       {/* Recurring buy (DCA): simulator only until the engine can run it live. */}

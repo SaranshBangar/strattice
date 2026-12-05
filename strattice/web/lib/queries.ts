@@ -366,6 +366,32 @@ export async function activateSubscriptionFromWebhook(args: {
   await markCheckoutStatus(args.cashfreeSubId, "active");
 }
 
+export async function activatePrepaidPassFromWebhook(args: {
+  userId: string;
+  orderId: string;
+  durationDays: number;
+  eventTs: number;
+}) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cur = await getSubscription(args.userId);
+  const baseSec =
+    cur?.period_end != null && cur.period_end > nowSec ? cur.period_end : nowSec;
+  const periodEndUnix = baseSec + args.durationDays * 86_400;
+  await d1Query(
+    `insert into subscriptions(user_id, tier, status, cashfree_sub_id, period_end, last_event_ts, updated_at)
+     values (?,'pro','active', null, ?, ?, datetime('now'))
+     on conflict(user_id) do update set
+       tier='pro',
+       status='active',
+       cashfree_sub_id=null,
+       period_end=excluded.period_end,
+       last_event_ts=max(coalesce(subscriptions.last_event_ts, 0), excluded.last_event_ts),
+       updated_at=datetime('now')`,
+    [args.userId, periodEndUnix, args.eventTs],
+  );
+  await markCheckoutStatus(args.orderId, "active");
+}
+
 export async function setSubscriptionStatus(
   cashfreeSubId: string,
   status: string,
@@ -1506,5 +1532,59 @@ export async function queryAdminEmailRecipients(
   return {
     total: filtered.length,
     recipients: filtered.slice(0, Math.min(500, Math.max(1, limit))),
+  };
+}
+
+// ---------- founding pro rollout (owner-only) ----------
+export async function getFoundingProSummary(periodEndUnix: number): Promise<{
+  totalUsers: number;
+  proUsers: number;
+  eligibleToGrant: number;
+}> {
+  const [tot, pro, elig] = await Promise.all([
+    d1First<{ n: number }>("select count(*) as n from user"),
+    d1First<{ n: number }>(
+      `select count(*) as n from subscriptions
+       where lower(tier) != 'free' and status = 'active'
+         and period_end is not null and period_end > ${NOW_S}`,
+    ),
+    d1First<{ n: number }>(
+      `select count(*) as n from user u
+       left join subscriptions s on s.user_id = u.id
+       where s.cashfree_sub_id is null
+         and (s.user_id is null or lower(s.tier) = 'free' or s.period_end is null or s.period_end < ?)`,
+      [periodEndUnix],
+    ),
+  ]);
+  return {
+    totalUsers: tot?.n ?? 0,
+    proUsers: pro?.n ?? 0,
+    eligibleToGrant: elig?.n ?? 0,
+  };
+}
+
+export async function grantFoundingProToExistingUsers(
+  periodEndUnix: number,
+): Promise<{ granted: number; totalUsers: number }> {
+  const before = await getFoundingProSummary(periodEndUnix);
+  if (before.eligibleToGrant > 0) {
+    await d1Query(
+      `insert into subscriptions(user_id, tier, status, cashfree_sub_id, period_end, updated_at)
+       select u.id, 'pro', 'active', null, ?, datetime('now')
+       from user u
+       left join subscriptions s on s.user_id = u.id
+       where s.cashfree_sub_id is null
+         and (s.user_id is null or lower(s.tier) = 'free' or s.period_end is null or s.period_end < ?)
+       on conflict(user_id) do update set
+         tier='pro',
+         status='active',
+         period_end=excluded.period_end,
+         updated_at=datetime('now')`,
+      [periodEndUnix, periodEndUnix],
+    );
+  }
+  return {
+    granted: before.eligibleToGrant,
+    totalUsers: before.totalUsers,
   };
 }

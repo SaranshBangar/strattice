@@ -124,7 +124,7 @@ export const TIERS: Record<TierName, Tier> = {
   },
   pro: {
     name: "pro",
-    priceInr: 0,
+    priceInr: 199,
     tradesPerDay: 100,
     maxActive: null,
     allowed: ALL_TEMPLATES,

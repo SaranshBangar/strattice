@@ -93,4 +93,43 @@ export async function cancelSubscription(id: string) {
   return call("POST", `/subscriptions/${id}/manage`, { action: "CANCEL" });
 }
 
+export interface CreateOrderArgs {
+  orderId: string;
+  userId: string;
+  planId: "pro_6m" | "pro_yearly";
+  amountInr: number;
+  customer: { name: string; email: string; phone: string };
+  returnUrl: string;
+}
+
+export async function createPrepaidOrder(a: CreateOrderArgs) {
+  if (a.amountInr <= 0) {
+    throw new Error("Order amount must be positive.");
+  }
+  const res = await call("POST", "/orders", {
+    order_id: a.orderId,
+    order_amount: a.amountInr,
+    order_currency: "INR",
+    customer_details: {
+      customer_id: a.userId,
+      customer_name: a.customer.name,
+      customer_email: a.customer.email,
+      customer_phone: a.customer.phone,
+    },
+    order_meta: {
+      return_url: a.returnUrl,
+    },
+    order_tags: {
+      user_id: a.userId,
+      plan_id: a.planId,
+    },
+    order_note: `Strattice Pro (${a.planId})`,
+  });
+  return res as {
+    order_id: string;
+    payment_session_id: string;
+    order_status: string;
+  };
+}
+
 export const cashfreeMode = MODE;
