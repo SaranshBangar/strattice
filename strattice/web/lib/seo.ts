@@ -103,7 +103,7 @@ export function softwareApplicationSchema() {
     featureList: [
       "Backtest-proven strategy templates",
       "Visual strategy builder",
-      "Paper trading (DRY_RUN) with real prices",
+      "Practice Mode trading with real live prices",
       "Risk-managed executor with hard stops and kill switch",
       "Costs modeled per exchange: fees, GST and TDS",
       "Non-custodial execution on your own CoinDCX or Binance account",
