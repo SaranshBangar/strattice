@@ -24,8 +24,8 @@ export function QuickStartButton({
         const res = await quickStartPracticeAction();
         toast(
           res.addedStarter
-            ? "Starter strategy added and your Practice Mode bot is now ON — check your Dashboard in ~1 minute!"
-            : "Your Practice Mode bot is now ON — check your Dashboard in ~1 minute!",
+            ? "Starter strategy added and your Practice Mode bot is now ON. Check your Dashboard in ~1 minute!"
+            : "Your Practice Mode bot is now ON. Check your Dashboard in ~1 minute!",
           "success",
         );
         router.push("/dashboard");

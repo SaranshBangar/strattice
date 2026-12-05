@@ -77,7 +77,7 @@ export type RetiredExperimentalTemplate =
 export const isShortCapable = (t: string): t is ShortCapableTemplate =>
   (SHORT_CAPABLE_TEMPLATES as readonly string[]).includes(t);
 /** Templates pickable from the template cards (active + experimental; retired and
- *  "custom" are excluded — custom has its own builder). */
+ *  "custom" are excluded, since custom has its own builder). */
 export type PickableTemplate = ActiveTemplate | ExperimentalTemplate;
 export const DEFAULT_TEMPLATE: Template = "tsmom";
 

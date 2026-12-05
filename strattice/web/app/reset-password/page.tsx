@@ -30,6 +30,10 @@ function ResetPasswordForm() {
     e.preventDefault();
     if (!token) return;
     setErr(null);
+    if (password.length < 8 || password.length > 128) {
+      setErr("Password must be between 8 and 128 characters.");
+      return;
+    }
     setBusy(true);
     const res = await resetPassword({ newPassword: password, token });
     setBusy(false);
@@ -86,6 +90,7 @@ function ResetPasswordForm() {
                     onChange={(e) => setPassword(e.target.value)}
                     required
                     minLength={8}
+                    maxLength={128}
                   />
                   <button
                     type="button"

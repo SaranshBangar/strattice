@@ -71,7 +71,7 @@ export default async function AccountPage() {
               )}
             </div>
             <p className="mt-1 text-xs text-muted">
-              Your bot trades on whichever exchange you link here — CoinDCX
+              Your bot trades on whichever exchange you link here: CoinDCX
               (INR pairs) or Binance (USDT pairs).
             </p>
 
@@ -115,7 +115,7 @@ export default async function AccountPage() {
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-muted">
                     {enabledStrategies === 0
-                      ? "We'll add a proven Bitcoin starter strategy and turn your bot ON using virtual money — zero real funds at risk."
+                      ? "We'll add a proven Bitcoin starter strategy and turn your bot ON using virtual money, with zero real funds at risk."
                       : "Your strategy is ready. Turn your Practice Mode bot ON and watch live virtual trades on your Dashboard."}
                   </p>
                 </div>
@@ -182,7 +182,7 @@ export default async function AccountPage() {
               ))}
             </dl>
             <p className="bg-white/[0.03] px-4 py-2.5 font-mono text-[11px] leading-relaxed text-faint">
-              Checked automatically before every trade — you don&apos;t need to
+              Checked automatically before every trade, so you don&apos;t need to
               remember to turn them on.
             </p>
           </div>

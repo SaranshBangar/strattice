@@ -450,6 +450,8 @@ export function StrategyManager({
             ))}
           <input
             value={customMarket}
+            maxLength={24}
+            spellCheck={false}
             onChange={(e) => setCustomMarket(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -643,7 +645,7 @@ export function StrategyManager({
         </div>
       </section>
 
-      {/* 3 · your strategies — ranked by profit (backtest as a fallback for thin data) */}
+      {/* 3 · your strategies: ranked by profit (backtest as a fallback for thin data) */}
       <section className="card">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <div className="flex items-center gap-2">
@@ -771,7 +773,7 @@ export function StrategyManager({
                                 ? "bg-gain/10 text-gain/90"
                                 : "bg-loss/10 text-loss/90",
                             ].join(" ")}
-                            title="Backtested net return — shown until this strategy has enough live trades to rank on real P&L"
+                            title="Backtested net return, shown until this strategy has enough live trades to rank on real P&L"
                           >
                             {backtest >= 0 ? "+" : ""}
                             {backtest.toFixed(1)}% backtest

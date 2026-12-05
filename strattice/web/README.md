@@ -47,14 +47,14 @@ keys this app stores.
 
 - **Email verification is required** for email+password sign-ups (`requireEmailVerification`).
   A session is only created once the address is confirmed; Google sign-ins arrive pre-verified.
-  Verification/reset emails go through the SMTP sender in `lib/email.ts` — in dev with no SMTP
+  Verification/reset emails go through the SMTP sender in `lib/email.ts`. In dev with no SMTP
   the link is logged to the server console so the flow stays testable.
 - **Password reset** is wired end-to-end (`/forgot-password` → email → `/reset-password`).
 - **Rate limiting** on the auth endpoints uses Better Auth's DB-backed limiter (memory storage
-  is per-instance and useless on serverless). This needs the `rateLimit` table — **re-apply
+  is per-instance and useless on serverless). This needs the `rateLimit` table (**re-apply
   `strattice/db/schema.sql`** (it's `create table if not exists`, so idempotent) before deploying.
   The public `/api/candles` proxy has its own in-memory per-IP cap (`lib/rate-limit.ts`).
-- **`BETTER_AUTH_SECRET` is mandatory in production** — the app refuses to start without it
+- **`BETTER_AUTH_SECRET` is mandatory in production**: the app refuses to start without it
   rather than falling back to Better Auth's forgeable default secret.
 
 > Existing email+password accounts created before verification was required have

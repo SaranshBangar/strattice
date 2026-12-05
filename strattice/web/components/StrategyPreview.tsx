@@ -397,7 +397,7 @@ export function StrategyPreview({
                         : "text-loss"
                   }`}
                 >
-                  {f.closed === 0 ? "—" : pct(f.netPct)}
+                  {f.closed === 0 ? "-" : pct(f.netPct)}
                 </div>
                 <div className="mt-0.5 font-mono text-[9px] tabular-nums text-faint">
                   {f.closed === 0

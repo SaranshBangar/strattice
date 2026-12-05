@@ -187,7 +187,7 @@ export function StrategyDemo() {
               ]}
             />
           }
-          note="The rule: buy when the fast average crosses above the slow one, sell when it crosses back. That's the whole strategy — the bot just never blinks."
+          note="The rule: buy when the fast average crosses above the slow one, sell when it crosses back. That's the whole strategy; the bot just never blinks."
         >
           <svg
             viewBox={`0 0 ${W} ${H}`}
@@ -317,7 +317,7 @@ export function StrategyDemo() {
             >
               {inTrade
                 ? `${pnl >= 0 ? "+" : "−"}₹${Math.abs(pnl).toFixed(0)} (${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%)`
-                : "—"}
+                : "-"}
             </div>
             <div className="text-[9px] text-faint">on ₹10,000 practice</div>
           </div>
@@ -325,7 +325,7 @@ export function StrategyDemo() {
       </div>
 
       <div className="bg-white/[0.03] px-4 py-2 font-mono text-[11px] text-faint">
-        scripted demo on made-up prices — real previews run on live market data
+        scripted demo on made-up prices; real previews run on live market data
       </div>
     </section>
   );

@@ -144,7 +144,7 @@ export default function Home() {
             Pick a rulebook. Watch it practice with{" "}
             <span className="font-medium text-fg">fake money on real prices</span>
             . Go live only once it has{" "}
-            <span className="font-medium text-fg">earned your trust</span> — then
+            <span className="font-medium text-fg">earned your trust</span>, and then
             it does{" "}
             <span className="font-medium text-fg">
               the buying and the selling

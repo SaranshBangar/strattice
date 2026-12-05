@@ -103,7 +103,7 @@ export default async function DashboardPage() {
     botStatus === "running"
       ? `Bot running${bot.live ? " · Real Money" : " · Practice Mode"}`
       : botStatus === "stalled"
-        ? "Bot paused — reconnecting"
+        ? "Bot paused (reconnecting)"
         : "Bot off";
 
   // Sparkline inputs for the three stat cards. Points are positioned by real elapsed time
@@ -176,7 +176,7 @@ export default async function DashboardPage() {
     {
       done: !!bot.active,
       label: "Turn your bot on",
-      hint: "Starts in Practice Mode — zero real money at risk until you switch.",
+      hint: "Starts in Practice Mode, with zero real money at risk until you switch.",
       href: "/account",
     },
   ];
@@ -223,7 +223,7 @@ export default async function DashboardPage() {
               aria-hidden="true"
             />
             Dashboard
-            <span className="sr-only"> — {statusText}</span>
+            <span className="sr-only"> ({statusText})</span>
           </h1>
           <p className="mt-0.5 font-mono text-[11px] text-faint">
             {heartbeat
@@ -232,7 +232,7 @@ export default async function DashboardPage() {
           </p>
           {!hasLive && (
             <span className="mt-1.5 inline-block rounded-sm bg-gain/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-gain">
-              practice mode — no real money at risk
+              practice mode (no real money at risk)
             </span>
           )}
         </div>
@@ -484,7 +484,7 @@ export default async function DashboardPage() {
             <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
               Win / loss · closed sells
             </h3>
-            <InfoHint text="Of every trade the bot closed, how many made money. High isn't everything — a few big wins can beat many small ones." />
+            <InfoHint text="Of every trade the bot closed, how many made money. High isn't everything: a few big wins can beat many small ones." />
           </div>
           <div className="grid place-items-center p-6">
             <WinRateDonut wins={stats.wins} losses={stats.losses} />
@@ -588,7 +588,7 @@ export default async function DashboardPage() {
         </div>
         {tax.sells + (tax.usdt?.sells ?? 0) === 0 ? (
           <p className="px-4 py-6 text-sm text-muted">
-            No real-money sells this financial year — nothing taxable yet.
+            No real-money sells this financial year, so nothing is taxable yet.
             Practice trades use virtual money and never create a tax liability.
           </p>
         ) : (

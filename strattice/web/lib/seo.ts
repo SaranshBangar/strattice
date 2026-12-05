@@ -10,7 +10,7 @@ export const SITE_NAME = "Strattice";
 // high-intent phrase people search ("automated/auto crypto trading in India")
 // and stays under ~160 chars so Google shows it whole in the SERP snippet.
 export const SITE_DESCRIPTION =
-  "Automated crypto trading on your own CoinDCX or Binance account. Backtest-proven algo strategies, non-custodial, paper-trading first — net of fees and taxes.";
+  "Automated crypto trading on your own CoinDCX or Binance account. Backtest-proven algo strategies, non-custodial, paper-trading first, net of fees and taxes.";
 
 // High-intent terms an Indian crypto trader actually types, ordered by intent
 // strength and led by the exact-match queries we most want to rank for.
@@ -83,7 +83,7 @@ export function softwareApplicationSchema() {
     // Alternate names mirror how people phrase the search, so the entity matches
     // "automated/auto crypto trading" queries as well as the brand term.
     alternateName: [
-      "Strattice — Automated Crypto Trading India",
+      "Strattice: Automated Crypto Trading India",
       "Strattice CoinDCX Trading Bot",
       "Strattice Binance Trading Bot",
     ],

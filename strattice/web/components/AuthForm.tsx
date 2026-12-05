@@ -36,17 +36,31 @@ export function AuthForm({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim().slice(0, 80);
+    if (!cleanEmail) {
+      setErr("Enter your email address.");
+      return;
+    }
+    if (password.length < 8 || password.length > 128) {
+      setErr("Password must be between 8 and 128 characters.");
+      return;
+    }
     setBusy(true);
     const res =
       mode === "sign-up"
-        ? await signUp.email({ email, password, name: name || email })
-        : await signIn.email({ email, password });
+        ? await signUp.email({
+            email: cleanEmail,
+            password,
+            name: cleanName || cleanEmail,
+          })
+        : await signIn.email({ email: cleanEmail, password });
     setBusy(false);
     if (res.error) {
       // Unverified sign-in: Better Auth has re-sent the link. Show the verify notice
       // rather than a raw error.
       if ((res.error as { code?: string }).code === "EMAIL_NOT_VERIFIED") {
-        setPendingVerify(email);
+        setPendingVerify(cleanEmail);
         return;
       }
       const msg =
@@ -58,7 +72,7 @@ export function AuthForm({
     // Sign-up creates no session until the email is verified, so route to the notice
     // instead of a dashboard the user can't load yet.
     if (mode === "sign-up") {
-      setPendingVerify(email);
+      setPendingVerify(cleanEmail);
       return;
     }
     toast("Signed in", "success");
@@ -145,6 +159,7 @@ export function AuthForm({
               className={inputClass}
               placeholder="Your name"
               autoComplete="name"
+              maxLength={80}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -160,6 +175,7 @@ export function AuthForm({
             type="email"
             placeholder="you@example.com"
             autoComplete="email"
+            maxLength={254}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -192,6 +208,7 @@ export function AuthForm({
               onChange={(e) => setPassword(e.target.value)}
               required
               minLength={8}
+              maxLength={128}
             />
             <button
               type="button"
@@ -217,7 +234,13 @@ export function AuthForm({
           className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
         >
           {busy && <Spinner className="h-4 w-4" />}
-          {busy ? "Signing in…" : mode === "sign-up" ? "Sign up" : "Sign in"}
+          {busy
+            ? mode === "sign-up"
+              ? "Creating account…"
+              : "Signing in…"
+            : mode === "sign-up"
+              ? "Sign up"
+              : "Sign in"}
         </button>
       </form>
 
