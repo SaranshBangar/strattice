@@ -494,7 +494,11 @@ export async function startProCheckoutAction(
     phone: cleanPhone,
   };
 
-  if (plan.billingType === "subscription") {
+  if (
+    plan.billingType === "subscription" ||
+    (plan.id === "pro_monthly" &&
+      process.env.CASHFREE_SUBSCRIPTIONS_ENABLED === "true")
+  ) {
     const subscriptionId = `sub_${Date.now()}_${randomUUID().slice(0, 8)}`;
     await q.createPendingSubscription(user.id, subscriptionId, "pro");
     const res = await createSubscription({
@@ -516,7 +520,7 @@ export async function startProCheckoutAction(
   const res = await createPrepaidOrder({
     orderId,
     userId: user.id,
-    planId: plan.id as "pro_6m" | "pro_yearly",
+    planId: plan.id,
     amountInr: plan.priceInr,
     customer,
     returnUrl: `${base}/billing?order=${orderId}`,

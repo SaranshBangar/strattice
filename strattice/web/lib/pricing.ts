@@ -42,10 +42,10 @@ export const PRO_PLANS: Record<ProPlanId, ProPlanSpec> = {
     label: "Monthly",
     priceInr: 199,
     perMonthInr: 199,
-    billingType: "subscription",
+    billingType: "order",
     durationDays: 30,
     cadenceLabel: "/ month",
-    billingNote: "Recurring UPI AutoPay or card · cancel anytime",
+    billingNote: "30-day prepaid pass via UPI or card · no auto-debit",
   },
   pro_6m: {
     id: "pro_6m",
