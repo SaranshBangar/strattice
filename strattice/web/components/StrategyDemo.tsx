@@ -287,7 +287,7 @@ export function StrategyDemo() {
             <span
               className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-md bg-panel px-2 py-1 font-mono text-[10px] text-gain shadow-lg"
               style={{
-                left: `${Math.max(12, Math.min(88, (X(ENTRY) / W) * 100))}%`,
+                left: `${Math.max(20, Math.min(72, (X(ENTRY) / W) * 100))}%`,
                 top: `${Math.max(4, (Y(CLOSES[ENTRY]) / H) * 100 - 16)}%`,
               }}
             >
@@ -298,7 +298,7 @@ export function StrategyDemo() {
             <span
               className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-md bg-panel px-2 py-1 font-mono text-[10px] text-loss shadow-lg"
               style={{
-                left: `${Math.max(12, Math.min(88, (X(EXIT) / W) * 100))}%`,
+                left: `${Math.max(20, Math.min(72, (X(EXIT) / W) * 100))}%`,
                 top: `${Math.min(90, (Y(CLOSES[EXIT]) / H) * 100 + 10)}%`,
               }}
             >
