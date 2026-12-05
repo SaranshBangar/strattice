@@ -143,8 +143,10 @@ class BinanceClient:
         sig = hmac.new(self.secret, q.encode(), hashlib.sha256).hexdigest()
         url = f"{API}{path}?{q}&signature={sig}"
         try:
-            r = self._http.request(method, url, headers={"X-MBX-APIKEY": self.key},
-                                   proxies=self._signed_proxies, timeout=REQUEST_TIMEOUT)
+            kw: dict = {"headers": {"X-MBX-APIKEY": self.key}, "timeout": REQUEST_TIMEOUT}
+            if self._signed_proxies is not None:
+                kw["proxies"] = self._signed_proxies
+            r = self._http.request(method, url, **kw)
         except (requests.Timeout, requests.ConnectionError) as e:
             self._api_breaker.record_failure()
             raise BinanceError(f"network error on {path}: {e}") from e

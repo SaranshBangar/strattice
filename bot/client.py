@@ -296,8 +296,10 @@ class Client:
             "X-AUTH-SIGNATURE": sig,
         }
         try:
-            r = self._http.post(f"{API}{path}", data=body, headers=headers,
-                                proxies=self._signed_proxies, timeout=REQUEST_TIMEOUT)
+            kw: dict = {"data": body, "headers": headers, "timeout": REQUEST_TIMEOUT}
+            if self._signed_proxies is not None:
+                kw["proxies"] = self._signed_proxies
+            r = self._http.post(f"{API}{path}", **kw)
         except (requests.Timeout, requests.ConnectionError) as e:
             self._api_breaker.record_failure()
             # scrub() guards against a body/signature echo ever reaching logs or alerts
