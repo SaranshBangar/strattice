@@ -385,10 +385,10 @@ export function PriceChart({
   );
 
   return (
-    <section className="card">
+    <section className="card min-w-0 overflow-hidden">
       <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-baseline gap-3">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h3 className="flex items-center gap-2 font-display text-sm font-semibold tracking-tight text-dim">
               <CoinLogo market={pair} size={18} />
               {coinOf(pair)}

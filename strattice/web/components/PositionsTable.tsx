@@ -105,7 +105,7 @@ export function PositionsTable({ positions }: { positions: Position[] }) {
   }
 
   return (
-    <section className="card" id="positions">
+    <section className="card min-w-0 overflow-hidden" id="positions">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
         <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
           Open positions{" "}
@@ -117,10 +117,11 @@ export function PositionsTable({ positions }: { positions: Position[] }) {
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="search"
+              maxLength={100}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search market or strategy"
-              className="w-48 rounded-md border border-line bg-inset px-3 py-1.5 text-xs text-fg placeholder:text-faint transition-colors hover:border-faint focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="w-full rounded-md border border-line bg-inset px-3 py-1.5 text-xs text-fg placeholder:text-faint transition-colors hover:border-faint focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-48"
               aria-label="Search positions"
             />
             {strategyOptions.length > 2 && (
