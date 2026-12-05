@@ -3,7 +3,6 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { after } from "next/server";
 import { db } from "./db";
 import * as schema from "./auth-schema";
-import { dash } from "@better-auth/infra";
 import { getSubscription, getUserContact } from "./queries";
 import { cancelSubscription } from "./cashfree";
 import { rateLimitStore } from "./rate-limit-store";
@@ -200,5 +199,4 @@ export const auth = betterAuth({
       ],
     },
   },
-  plugins: [dash()],
 });

@@ -20,7 +20,9 @@ import hmac
 import json
 import logging
 import math
+import os
 import time
+from urllib.parse import urlparse
 
 import requests
 
@@ -86,6 +88,17 @@ def _interval_ms(interval: str) -> int:
     return n * _INTERVAL_UNIT_MS[unit]
 
 
+def signed_proxies_from_env() -> dict[str, str] | None:
+    """Read EXCHANGE_PROXY_URL, register its credentials with the log scrubber, and return a requests proxies dict."""
+    proxy_url = (os.getenv("EXCHANGE_PROXY_URL") or "").strip()
+    if not proxy_url:
+        return None
+    from . import reliability
+    pw = urlparse(proxy_url).password or ""
+    reliability.register_secrets(proxy_url, pw)
+    return {"http": proxy_url, "https": proxy_url}
+
+
 def _breaker_alert_open(name: str, cooldown: float) -> None:
     # Local import: notify pulls config only, but keeping it lazy avoids any cycle if
     # notify ever needs client features.
@@ -113,6 +126,7 @@ class Client:
         self.secret = secret.encode()
         from . import reliability
         reliability.register_secrets(key, secret)  # never in logs/exceptions/alerts
+        self._signed_proxies = signed_proxies_from_env()
         self._markets: dict | None = None
         self._markets_at = 0.0
         self._http = requests.Session()
@@ -283,7 +297,7 @@ class Client:
         }
         try:
             r = self._http.post(f"{API}{path}", data=body, headers=headers,
-                                timeout=REQUEST_TIMEOUT)
+                                proxies=self._signed_proxies, timeout=REQUEST_TIMEOUT)
         except (requests.Timeout, requests.ConnectionError) as e:
             self._api_breaker.record_failure()
             # scrub() guards against a body/signature echo ever reaching logs or alerts

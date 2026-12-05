@@ -4,7 +4,7 @@
 //     a larger change; the allowlisted default-src/connect-src below already block the main
 //     exfiltration/injection paths. Nonce hardening is a tracked follow-up.
 //   - connect-src: same-origin APIs, Binance market data + live-trade WebSocket (LiveChart /
-//     PriceChart hit these directly from the browser), and Better Auth's Sentinel (kv/dash).
+//     PriceChart hit these directly from the browser), FX rates, and Cashfree billing.
 //   - form-action / frame-src: Google OAuth.
 const CSP = [
   "default-src 'self'",
@@ -24,7 +24,7 @@ const CSP = [
     : "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com https://va.vercel-scripts.com",
   // stream.binance.com / data-stream.binance.vision use port 9443 - a source without a
   // port implies the scheme default (443) and would block the live-price WebSocket.
-  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 wss://data-stream.binance.vision:9443 https://open.er-api.com https://api.cashfree.com https://sandbox.cashfree.com https://kv.better-auth.com https://dash.better-auth.com https://va.vercel-scripts.com https://vitals.vercel-insights.com",
+  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 wss://data-stream.binance.vision:9443 https://open.er-api.com https://api.cashfree.com https://sandbox.cashfree.com https://va.vercel-scripts.com https://vitals.vercel-insights.com",
 ].join("; ");
 
 /** @type {import('next').NextConfig} */

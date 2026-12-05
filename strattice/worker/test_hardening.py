@@ -192,10 +192,62 @@ def test_risk_and_rounding_live_safety() -> None:
     assert bn.round_qty("B-DOGE_USDT", 12.9) == 12.5
 
 
+def test_signed_only_proxy_and_scrubbing() -> None:
+    from unittest.mock import MagicMock
+    from bot.client import Client
+    from bot.binance_client import BinanceClient
+    from bot import reliability
+
+    proxy = "http://fixie:super_proxy_pass_123@proxy.example.com:80"
+    old_proxy = os.environ.get("EXCHANGE_PROXY_URL")
+    os.environ["EXCHANGE_PROXY_URL"] = proxy
+    try:
+        dcx = Client(key="k_proxy_test", secret="s_proxy_test")
+        bn = BinanceClient(key="k_proxy_test", secret="s_proxy_test")
+
+        # 1. Scrubber must redact both the proxy URL and embedded password.
+        redacted = reliability.scrub(f"err via {proxy} with pass super_proxy_pass_123")
+        assert "super_proxy_pass_123" not in redacted
+        assert "fixie:" not in redacted
+
+        # 2. CoinDCX: _get stays direct; _signed routes through EXCHANGE_PROXY_URL.
+        fake_resp = MagicMock(status_code=200, headers={}, text="[]")
+        fake_resp.json.return_value = {"orders": []}
+        dcx_calls: list[tuple[str, dict]] = []
+        dcx._http.get = lambda url, **kw: (dcx_calls.append(("get", kw)), fake_resp)[1]  # type: ignore[method-assign]
+        dcx._http.post = lambda url, **kw: (dcx_calls.append(("post", kw)), fake_resp)[1]  # type: ignore[method-assign]
+        dcx._get("https://public.coindcx.com/test")
+        dcx._signed("/exchange/v1/users/balances", {})
+        assert "proxies" not in dcx_calls[0][1]
+        assert dcx_calls[1][1]["proxies"] == {"http": proxy, "https": proxy}
+
+        # 3. Binance: _get stays direct; _signed routes through EXCHANGE_PROXY_URL.
+        bn_calls: list[tuple[str, dict]] = []
+        bn._http.get = lambda url, **kw: (bn_calls.append(("get", kw)), fake_resp)[1]  # type: ignore[method-assign]
+        bn._http.request = lambda m, url, **kw: (bn_calls.append(("request", kw)), fake_resp)[1]  # type: ignore[method-assign]
+        bn._get("/api/v3/time")
+        bn._signed("GET", "/api/v3/account", {})
+        assert "proxies" not in bn_calls[0][1]
+        assert bn_calls[1][1]["proxies"] == {"http": proxy, "https": proxy}
+
+        # 4. Supervisor child env must forward EXCHANGE_PROXY_URL.
+        child = supervisor._build_child_env(
+            {"exchange": "coindcx", "api_key": "u_key", "secret": "u_sec", "live": False},
+            Path("/tmp/c.yaml"), Path("/tmp/bot.db"), Path("/tmp/bot.log"),
+        )
+        assert child.get("EXCHANGE_PROXY_URL") == proxy
+    finally:
+        if old_proxy is None:
+            os.environ.pop("EXCHANGE_PROXY_URL", None)
+        else:
+            os.environ["EXCHANGE_PROXY_URL"] = old_proxy
+
+
 if __name__ == "__main__":
     test_d1_chunking_and_hydration()
     test_leader_lease()
     test_supervisor_security_boundaries()
     test_strategy_and_config_hardening()
     test_risk_and_rounding_live_safety()
+    test_signed_only_proxy_and_scrubbing()
     print("worker+bot hardening tests OK")

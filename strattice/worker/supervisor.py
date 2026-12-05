@@ -36,7 +36,7 @@ import store
 
 REPO = Path(__file__).resolve().parents[2]   # strattice/worker -> strattice -> repo root
 sys.path.insert(0, str(REPO))  # so `bot.*` (repo-root package) is importable below
-from bot.client import ExchangeError, make_client  # noqa: E402
+from bot.client import ExchangeError, make_client, signed_proxies_from_env  # noqa: E402
 from bot.reliability import register_secrets, scrub  # noqa: E402
 
 USERS_DIR = REPO / "data" / "users"
@@ -52,6 +52,7 @@ _SAFE_CHILD_ENV_KEYS = (
     "PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ",
     "PYTHONUTF8", "PYTHONIOENCODING", "PYTHONUNBUFFERED", "PYTHONPATH",
     "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "EXCHANGE_PROXY_URL",
     "SYSTEMROOT", "COMSPEC", "TEMP", "TMP", "WINDIR",
 )
 
@@ -603,6 +604,7 @@ def main() -> None:
         os.getenv("ENCRYPTION_MASTER_KEY_PREVIOUS", ""),
         os.getenv("INTERNAL_API_KEY", ""),
     )
+    signed_proxies_from_env()
     _check_env_perms()
     signal.signal(signal.SIGTERM, lambda *_: _shutdown.set())
     signal.signal(signal.SIGINT, lambda *_: _shutdown.set())

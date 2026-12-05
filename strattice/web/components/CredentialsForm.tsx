@@ -13,6 +13,12 @@ const inputClass =
   "w-full rounded-md border border-line bg-inset px-3 py-2 text-sm text-fg placeholder-faint focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const labelClass = "block text-sm font-medium text-dim";
 
+const OUTBOUND_STATIC_IPS = (process.env.NEXT_PUBLIC_OUTBOUND_STATIC_IPS ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const STATIC_IPS_TEXT = OUTBOUND_STATIC_IPS.join(", ");
+
 // Per-exchange detailed onboarding steps, shown for whichever venue is selected.
 const STEPS: Record<
   Exchange,
@@ -30,9 +36,14 @@ const STEPS: Record<
         "Grant permission to read balances and place/cancel orders. Leave withdrawal permissions completely OFF so funds can never leave your account.",
     },
     {
-      title: "Handle CoinDCX's IP binding field & 2FA",
+      title:
+        OUTBOUND_STATIC_IPS.length > 0
+          ? "Whitelist Strattice's static IPs & complete 2FA"
+          : "Handle CoinDCX's IP binding field & 2FA",
       detail:
-        "CoinDCX requires an IP address when creating a key and shows the Secret only once after 2FA/OTP. Strattice currently runs on dynamic cloud IPs (no single static IPv4 yet): for DRY_RUN practice mode, Strattice never calls signed CoinDCX endpoints so you can bind your own IP to test strategies immediately. For LIVE spot trading without a static IP, use Binance (unrestricted IP access supported) until static outbound IPs are enabled for CoinDCX.",
+        OUTBOUND_STATIC_IPS.length > 0
+          ? `CoinDCX requires IP whitelisting when creating a key: paste our permanent outbound IPv4 address(es) (${STATIC_IPS_TEXT}) in the IP allowlist box below and complete 2FA/OTP. CoinDCX shows the Secret only once.`
+          : "CoinDCX requires an IP address when creating a key and shows the Secret only once after 2FA/OTP. Strattice currently runs on dynamic cloud IPs (no single static IPv4 yet): for DRY_RUN practice mode, Strattice never calls signed CoinDCX endpoints so you can bind your own IP to test strategies immediately. For LIVE spot trading without a static IP, use Binance (unrestricted IP access supported) until static outbound IPs are enabled for CoinDCX.",
     },
     {
       title: "Paste your API Key & Secret below",
@@ -59,7 +70,9 @@ const STEPS: Record<
     {
       title: "Review IP Access & 90-day Binance expiry",
       detail:
-        "If prompted for IP restrictions, select Unrestricted unless you run a dedicated static-IP host. Note: Binance automatically disables trading permissions on unrestricted keys after 90 days, so refresh keys here if trading pauses.",
+        OUTBOUND_STATIC_IPS.length > 0
+          ? `Recommended: select Restrict access to trusted IPs only and add our permanent outbound IPv4 address(es) (${STATIC_IPS_TEXT}) so your key doesn't hit Binance's 90-day unrestricted-key expiry.`
+          : "If prompted for IP restrictions, select Unrestricted unless you run a dedicated static-IP host. Note: Binance automatically disables trading permissions on unrestricted keys after 90 days, so refresh keys here if trading pauses.",
     },
     {
       title: "Paste your API Key & Secret Key below",
@@ -77,7 +90,10 @@ const STEPS: Record<
 const COMMON_FAQ: readonly { q: string; a: string }[] = [
   {
     q: "What static outbound IP should I whitelist for CoinDCX?",
-    a: "Strattice currently runs on dynamic cloud infrastructure and does not yet expose a fixed static IPv4 for CoinDCX live IP whitelisting. In DRY_RUN practice mode, the engine only reads public market candles and never hits authenticated CoinDCX endpoints — so you can bind your own IP on CoinDCX to link keys and test strategies right away. If you want to run LIVE trades today without a static IP, Binance allows unrestricted-IP keys (renewed every 90 days) with withdrawals disabled.",
+    a:
+      OUTBOUND_STATIC_IPS.length > 0
+        ? `Whitelist these permanent static outbound IPv4 address(es) in your CoinDCX (or Binance) API key settings: ${STATIC_IPS_TEXT}. All authenticated order and balance requests route through them.`
+        : "Strattice currently runs on dynamic cloud infrastructure and does not yet expose a fixed static IPv4 for CoinDCX live IP whitelisting. In DRY_RUN practice mode, the engine only reads public market candles and never hits authenticated CoinDCX endpoints — so you can bind your own IP on CoinDCX to link keys and test strategies right away. If you want to run LIVE trades today without a static IP, Binance allows unrestricted-IP keys (renewed every 90 days) with withdrawals disabled.",
   },
   {
     q: "My bot is ON, why does Dashboard say 'Engine has not reported yet'?",
@@ -89,9 +105,43 @@ const COMMON_FAQ: readonly { q: string; a: string }[] = [
   },
 ];
 
+function StaticIpBox() {
+  const [copied, setCopied] = useState(false);
+  if (OUTBOUND_STATIC_IPS.length === 0) return null;
+
+  async function copyIps() {
+    try {
+      await navigator.clipboard.writeText(STATIC_IPS_TEXT);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-panel px-3 py-2">
+      <div>
+        <div className="font-mono text-[10px] uppercase tracking-[0.15em] text-faint">
+          Static outbound IPv4{OUTBOUND_STATIC_IPS.length > 1 ? "s" : ""} (whitelist these)
+        </div>
+        <code className="mt-0.5 block font-mono text-xs text-fg">
+          {STATIC_IPS_TEXT}
+        </code>
+      </div>
+      <button
+        type="button"
+        onClick={copyIps}
+        className="rounded-md bg-white/5 px-2.5 py-1 font-mono text-[11px] text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        {copied ? "Copied" : "Copy IPs"}
+      </button>
+    </div>
+  );
+}
+
 function ConnectionStepsList({ exchange }: { exchange: Exchange }) {
   return (
     <div className="space-y-4">
+      <StaticIpBox />
       <ol className="space-y-3">
         {STEPS[exchange].map((step, i) => (
           <li key={step.title} className="flex gap-3">
