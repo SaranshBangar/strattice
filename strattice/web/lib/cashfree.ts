@@ -96,7 +96,7 @@ export async function cancelSubscription(id: string) {
 export interface CreateOrderArgs {
   orderId: string;
   userId: string;
-  planId: "pro_6m" | "pro_yearly";
+  planId: "pro_monthly" | "pro_6m" | "pro_yearly";
   amountInr: number;
   customer: { name: string; email: string; phone: string };
   returnUrl: string;

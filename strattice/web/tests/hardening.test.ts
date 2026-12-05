@@ -172,7 +172,7 @@ describe("New Year pricing & soft-preview rollout", async () => {
 
   it("configures hybrid Pro plans and Free tier limits accurately", () => {
     expect(PRO_PLANS.pro_monthly.priceInr).toBe(199);
-    expect(PRO_PLANS.pro_monthly.billingType).toBe("subscription");
+    expect(PRO_PLANS.pro_monthly.billingType).toBe("order");
     expect(PRO_PLANS.pro_6m.priceInr).toBe(999);
     expect(PRO_PLANS.pro_6m.billingType).toBe("order");
     expect(PRO_PLANS.pro_yearly.priceInr).toBe(1499);
