@@ -11,12 +11,12 @@ import { STRATEGY_META } from "@/lib/strategies";
 import { faqPageSchema, softwareApplicationSchema } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Strattice · Algorithmic trading on your own CoinDCX or Binance account",
+  title: { absolute: "Strattice · Auto Crypto Trading" },
   description:
     "Fully automated buying AND selling on your own CoinDCX or Binance account: backtest-proven strategy templates, a visual strategy builder and a paper-trading-first bot. Non-custodial - your keys, your exchange, your money.",
   alternates: { canonical: "/" },
   openGraph: {
-    title: "Strattice · Algorithmic trading on your own CoinDCX or Binance account",
+    title: "Strattice · Auto Crypto Trading",
     description:
       "Fully automated buying AND selling: backtest-proven strategy templates, a visual strategy builder and a paper-trading-first bot. Non-custodial - your keys, your exchange, your money.",
     url: "/",

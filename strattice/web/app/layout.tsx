@@ -24,8 +24,7 @@ import {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default:
-      "Strattice · Automated Crypto Trading on Your Own CoinDCX or Binance Account",
+    default: "Strattice · Auto Crypto Trading",
     template: "%s · Strattice",
   },
   description: SITE_DESCRIPTION,
@@ -63,8 +62,7 @@ export const metadata: Metadata = {
     type: "website",
     locale: "en_IN",
     url: SITE_URL,
-    title:
-      "Strattice · Automated Crypto Trading on Your Own CoinDCX or Binance Account",
+    title: "Strattice · Auto Crypto Trading",
     description: SITE_DESCRIPTION,
     // 1200x630 branded card generated at /opengraph-image (see opengraph-image.tsx).
     images: [
@@ -78,8 +76,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title:
-      "Strattice · Automated Crypto Trading on Your Own CoinDCX or Binance Account",
+    title: "Strattice · Auto Crypto Trading",
     description: SITE_DESCRIPTION,
     images: ["/opengraph-image"],
   },

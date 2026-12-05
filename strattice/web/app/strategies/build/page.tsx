@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getUser } from "@/lib/session";
+
+export const metadata: Metadata = {
+  title: "Strategy Builder",
+};
 import * as q from "@/lib/queries";
 import { StrategyBuilder } from "@/components/StrategyBuilder";
 

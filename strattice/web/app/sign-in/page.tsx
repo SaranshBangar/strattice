@@ -4,7 +4,7 @@ import { AuthPanel } from "@/components/AuthPanel";
 import { googleConfigured } from "@/lib/auth";
 
 export const metadata: Metadata = {
-  title: "Sign in",
+  title: "Sign In",
   description:
     "Sign in to Strattice to manage your algorithmic trading strategies on your own CoinDCX or Binance account.",
   alternates: { canonical: "/sign-in" },
