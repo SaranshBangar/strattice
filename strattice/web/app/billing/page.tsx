@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getUser } from "@/lib/session";
+
+export const metadata: Metadata = {
+  title: "Billing",
+};
 import * as q from "@/lib/queries";
 import { ACTIVE_TEMPLATES } from "@/lib/entitlements";
 import { CancelSubscription } from "@/components/CancelSubscription";

@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/session";
+
+export const metadata: Metadata = {
+  title: "Strategies",
+};
 import * as q from "@/lib/queries";
 import { StrategyManager } from "@/components/StrategyManager";
 import { StrategyQuiz } from "@/components/StrategyQuiz";

@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getUser } from "@/lib/session";
+
+export const metadata: Metadata = {
+  title: "Admin",
+};
 import { isAdmin } from "@/lib/admin";
 import * as q from "@/lib/queries";
 import { getRedactedEmailOverview } from "@/lib/email";

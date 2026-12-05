@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/session";
+
+export const metadata: Metadata = {
+  title: "Settings",
+};
 import * as q from "@/lib/queries";
 import { telegramConfigured } from "@/lib/telegram";
 import { NotificationSettings } from "@/components/NotificationSettings";

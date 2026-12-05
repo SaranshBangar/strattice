@@ -20,12 +20,12 @@ import { breadcrumbSchema } from "@/lib/seo";
 export const revalidate = 3600;
 
 export const metadata = {
-  title: "Demo dashboard",
+  title: "Live Demo",
   description:
     "A sample of the Strattice dashboard - what your bot's paper-trading history looks like once it's running. Deterministic sample data, no account needed.",
   alternates: { canonical: "/demo" },
   openGraph: {
-    title: "Demo dashboard · Strattice",
+    title: "Live Demo · Strattice",
     description:
       "What your bot's paper-trading history looks like once it's running - explore the full dashboard with sample data, no account needed.",
     url: "/demo",
