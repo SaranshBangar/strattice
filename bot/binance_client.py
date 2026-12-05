@@ -31,7 +31,7 @@ import requests
 
 from . import config
 from .client import ExchangeError, MAX_CANDLES_PER_REQ, REQUEST_TIMEOUT, _interval_ms, \
-    _breaker_alert_close, _breaker_alert_open
+    _breaker_alert_close, _breaker_alert_open, signed_proxies_from_env
 from .reliability import (
     CircuitBreaker,
     ClockGuard,
@@ -86,6 +86,7 @@ class BinanceClient:
         self.secret = secret.encode()
         from . import reliability
         reliability.register_secrets(key, secret)
+        self._signed_proxies = signed_proxies_from_env()
         self._markets: dict | None = None
         self._markets_at = 0.0
         self._http = requests.Session()
@@ -142,8 +143,10 @@ class BinanceClient:
         sig = hmac.new(self.secret, q.encode(), hashlib.sha256).hexdigest()
         url = f"{API}{path}?{q}&signature={sig}"
         try:
-            r = self._http.request(method, url, headers={"X-MBX-APIKEY": self.key},
-                                   timeout=REQUEST_TIMEOUT)
+            kw: dict = {"headers": {"X-MBX-APIKEY": self.key}, "timeout": REQUEST_TIMEOUT}
+            if self._signed_proxies is not None:
+                kw["proxies"] = self._signed_proxies
+            r = self._http.request(method, url, **kw)
         except (requests.Timeout, requests.ConnectionError) as e:
             self._api_breaker.record_failure()
             raise BinanceError(f"network error on {path}: {e}") from e

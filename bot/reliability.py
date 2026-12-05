@@ -50,7 +50,7 @@ class _SecretRegistry:
     def scrub(self, text: str) -> str:
         out = str(text)
         with self._lock:
-            secrets = list(self._secrets)
+            secrets = sorted(self._secrets, key=len, reverse=True)
         for s in secrets:
             if s in out:
                 out = out.replace(s, "[REDACTED]")
