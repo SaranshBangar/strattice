@@ -609,7 +609,7 @@ export function StrategyManager({
                   </p>
                   <p className="mt-2 text-xs text-faint">
                     On the live spot engine only the long entries execute;
-                    watch the full long/short behavior in DRY_RUN first.
+                    watch the full long/short behavior in Practice Mode first.
                   </p>
                 </div>
               </div>
@@ -621,8 +621,8 @@ export function StrategyManager({
                     Hugging Face model that runs only inside the bot's engine.
                   </p>
                   <p className="mt-2 text-xs text-faint">
-                    Enable it in DRY_RUN mode to watch it paper-trade before
-                    committing real capital.
+                    Enable it in Practice Mode to watch it trade with virtual
+                    money before committing real capital.
                   </p>
                 </div>
               </div>

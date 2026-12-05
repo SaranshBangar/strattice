@@ -143,8 +143,8 @@ export default function RootLayout({
                   {(
                     [
                       ["custody", "never held by us"],
-                      ["default mode", "DRY_RUN"],
-                      ["kill switch", "one toggle, next poll"],
+                      ["default mode", "Practice Mode"],
+                      ["stop anytime", "one click, under 1 min"],
                     ] as const
                   ).map(([k, v]) => (
                     <div key={k}>
@@ -167,7 +167,7 @@ export default function RootLayout({
                   results. Strattice never holds your funds - trades execute on
                   your own CoinDCX or Binance account with keys you control,
                   and every round trip pays exchange fees, GST and (on CoinDCX)
-                  TDS. Start in DRY_RUN,
+                  TDS. Start in Practice Mode,
                   size positions you can afford to lose.
                 </p>
                 <nav className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px]">

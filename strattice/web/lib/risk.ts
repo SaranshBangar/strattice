@@ -17,7 +17,7 @@ export const ENGINE_INTERVAL = "1d";
 export const GUARDRAILS: [string, string][] = [
   [
     "Hard stop-loss",
-    "Every strategy carries a per-position stop (5–7%, sized for daily-bar noise), checked on every poll and overriding the strategy's own signal.",
+    "Every strategy carries an automatic stop-loss (5–7%), checked automatically every minute so losses stay capped.",
   ],
   [
     "ATR trail / take-profit",
@@ -29,10 +29,10 @@ export const GUARDRAILS: [string, string][] = [
   ],
   [
     "Trade cap",
-    "A hard maximum number of orders per day; the risk gate blocks anything above it.",
+    "A strict daily trade limit so your bot can never over-trade.",
   ],
   [
-    "Kill switch",
-    "Turning the bot off stops new entries at the next poll; open positions are still managed to their exit.",
+    "Instant stop",
+    "Turning the bot off stops new trades within a minute; open trades are still managed until they close.",
   ],
 ];

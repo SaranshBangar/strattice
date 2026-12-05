@@ -43,17 +43,17 @@ const STEPS: Record<
       detail:
         OUTBOUND_STATIC_IPS.length > 0
           ? `CoinDCX requires IP whitelisting when creating a key: paste our permanent outbound IPv4 address(es) (${STATIC_IPS_TEXT}) in the IP allowlist box below and complete 2FA/OTP. CoinDCX shows the Secret only once.`
-          : "CoinDCX requires an IP address when creating a key and shows the Secret only once after 2FA/OTP. Strattice currently runs on dynamic cloud IPs (no single static IPv4 yet): for DRY_RUN practice mode, Strattice never calls signed CoinDCX endpoints so you can bind your own IP to test strategies immediately. For LIVE spot trading without a static IP, use Binance (unrestricted IP access supported) until static outbound IPs are enabled for CoinDCX.",
+          : "CoinDCX requires an IP address when creating a key and shows the Secret only once after 2FA/OTP. For Practice Mode, Strattice uses public market data and you can use your own IP to get started. Add our static IPs from above to enable Real Money trading.",
     },
     {
       title: "Paste your API Key & Secret below",
       detail:
-        "Make sure CoinDCX (INR pairs) is selected above, give it a nickname if you like, and click Link CoinDCX. Keys are encrypted with AES-256-GCM at rest.",
+        "Make sure CoinDCX (INR pairs) is selected above, give it a nickname if you like, and click Link CoinDCX. Keys are protected with bank-grade encryption.",
     },
     {
-      title: "Pick a strategy and start in DRY_RUN",
+      title: "Pick a strategy and start in Practice Mode",
       detail:
-        "Add at least one strategy on Strategies, then flip Bot active ON below. Bots default to simulated DRY_RUN mode so you can verify fills on the Dashboard before ever enabling LIVE.",
+        "Click Start practicing with 1 click (or pick a strategy on Strategies) and turn your bot ON below. Every bot starts in Practice Mode with virtual money before you ever switch to Real Money.",
     },
   ],
   binance: [
@@ -80,9 +80,9 @@ const STEPS: Record<
         "Confirm Binance (USDT pairs) is selected above and click Link Binance. Your secret is encrypted before storage and never displayed back.",
     },
     {
-      title: "Pick a strategy and test in DRY_RUN first",
+      title: "Pick a strategy and test in Practice Mode first",
       detail:
-        "Enable at least one strategy on Strategies, switch Bot active ON below in simulated DRY_RUN mode, inspect paper performance on Dashboard, and switch to LIVE only when ready.",
+        "Click Start practicing with 1 click (or pick strategies on Strategies), check your virtual results on Dashboard, and switch to Real Money only when ready.",
     },
   ],
 };
@@ -93,15 +93,15 @@ const COMMON_FAQ: readonly { q: string; a: string }[] = [
     a:
       OUTBOUND_STATIC_IPS.length > 0
         ? `Whitelist these permanent static outbound IPv4 address(es) in your CoinDCX (or Binance) API key settings: ${STATIC_IPS_TEXT}. All authenticated order and balance requests route through them.`
-        : "Strattice currently runs on dynamic cloud infrastructure and does not yet expose a fixed static IPv4 for CoinDCX live IP whitelisting. In DRY_RUN practice mode, the engine only reads public market candles and never hits authenticated CoinDCX endpoints — so you can bind your own IP on CoinDCX to link keys and test strategies right away. If you want to run LIVE trades today without a static IP, Binance allows unrestricted-IP keys (renewed every 90 days) with withdrawals disabled.",
+        : "Strattice does not yet have a fixed static IPv4 configured here. In Practice Mode, the engine only reads public market prices and never places real CoinDCX orders — so you can link keys with your own IP to test strategies right away. For Real Money trading without a static IP, Binance lets you create keys without IP locks.",
   },
   {
-    q: "My bot is ON, why does Dashboard say 'Engine has not reported yet'?",
-    a: "The worker supervisor reconciles active bots every 60 seconds, so allow 1–2 minutes after turning Bot active ON for the first heartbeat to appear. Also verify that at least one strategy is enabled on Strategies and check above for any amber warning banner asking you to re-save your keys.",
+    q: "My bot is ON — why is Dashboard still waiting for an update?",
+    a: "Our trading server checks for updates every minute, so allow 1–2 minutes after turning your bot ON for the first status update to appear. Also verify that at least one strategy is enabled on Strategies and check above for any warning banner asking you to re-save your keys.",
   },
   {
-    q: "Why are there zero DRY_RUN fills even though my bot is running?",
-    a: "DRY_RUN evaluates live market candles in real time and only records a simulated trade when your strategy's entry rule actually triggers (e.g., a breakout or crossover). A pulsing green status dot and a recent 'last engine heartbeat' on Dashboard confirm your engine is running normally while waiting for a signal.",
+    q: "Why are there zero practice trades even though my bot is running?",
+    a: "Practice Mode watches live market prices and only places a virtual trade when your strategy's buy rule triggers (for example, a price breakout). A pulsing green status dot and a recent 'Bot last updated' time on Dashboard confirm your bot is actively watching the market.",
   },
 ];
 
@@ -204,7 +204,7 @@ export function CredentialsForm({
         await saveCredentialsAction(fd);
         toast(
           switching
-            ? `Switched to ${meta.label} - the bot is back in DRY_RUN`
+            ? `Switched to ${meta.label} — bot reset to Practice Mode for safety`
             : linked
               ? "API keys replaced"
               : `${meta.label} linked — next, pick a strategy and turn your bot on`,

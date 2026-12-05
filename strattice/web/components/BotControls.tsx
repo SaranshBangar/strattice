@@ -38,7 +38,7 @@ export function BotControls({
             ? patch.active
               ? "Bot turned on"
               : "Bot turned off"
-            : "Switched to dry run",
+            : "Switched to Practice Mode",
           "success",
         );
       } catch (e) {
@@ -79,7 +79,7 @@ export function BotControls({
   return (
     <div className="card p-5">
       <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
-        Bot controls
+        Step 2 · Start your bot
       </h2>
 
       {!linked && (
@@ -105,7 +105,7 @@ export function BotControls({
           <div>
             <div className="text-sm font-medium text-fg">Bot active</div>
             <div className="text-sm text-muted">
-              Run subscribed strategies on a schedule.
+              Run your chosen strategies automatically 24/7.
             </div>
           </div>
           <Toggle
@@ -128,13 +128,13 @@ export function BotControls({
                     live ? "bg-warn/15 text-warn" : "bg-inset text-muted",
                   ].join(" ")}
                 >
-                  {live ? "LIVE" : "DRY_RUN"}
+                  {live ? "Real Money" : "Practice Mode"}
                 </span>
               </div>
               <div className="text-sm text-muted">
                 {live
-                  ? "Placing real orders on your account."
-                  : "Simulated - no real orders are sent."}
+                  ? "Placing real orders on your exchange account."
+                  : "Using virtual money — no real orders are placed."}
               </div>
             </div>
             <Toggle
@@ -161,8 +161,8 @@ export function BotControls({
                   You are about to trade real money.
                 </span>{" "}
                 Bots will place real buy/sell orders against your {exchangeLabel}{" "}
-                balance from the next poll. Simulated results never guarantee
-                live ones.
+                balance within a minute. Past or practice results never guarantee
+                real-money ones.
               </p>
               <ul className="space-y-1.5">
                 {GUARDRAILS.map(([k, v]) => (
@@ -222,7 +222,7 @@ export function BotControls({
                   }}
                   className="rounded-md bg-white/5 px-3 py-1.5 text-sm text-muted transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  Stay in DRY_RUN
+                  Stay in Practice Mode
                 </button>
               </div>
             </div>

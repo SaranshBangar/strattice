@@ -120,7 +120,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
         t.status,
         t.realized_pnl,
         t.tds,
-        t.dry_run ? "DRY_RUN" : "LIVE",
+        t.dry_run ? "Practice" : "Real Money",
       ]
         .map(csvCell)
         .join(","),
@@ -304,7 +304,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
                         {strategyLabel(t.strategy)}
                         {t.dry_run ? (
                           <span className="ml-1.5 rounded-sm bg-inset px-1 py-0.5 text-[9px] uppercase tracking-wide text-faint">
-                            dry
+                            practice
                           </span>
                         ) : null}
                         {!executed && (

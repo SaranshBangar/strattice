@@ -10,6 +10,7 @@ import { TradesTable, type Trade } from "@/components/TradesTable";
 import { PositionsTable, type Position } from "@/components/PositionsTable";
 import { PriceChart } from "@/components/PriceChart";
 import { ProToggle } from "@/components/ProToggle";
+import { QuickStartButton } from "@/components/QuickStartButton";
 import { RefreshButton } from "@/components/RefreshButton";
 import { StatWindowMenu } from "@/components/StatWindowMenu";
 import { WinRateDonut } from "@/components/charts";
@@ -100,9 +101,9 @@ export default async function DashboardPage() {
         : "bg-faint";
   const statusText =
     botStatus === "running"
-      ? `Bot running${bot.live ? " · LIVE" : " · DRY_RUN"}`
+      ? `Bot running${bot.live ? " · Real Money" : " · Practice Mode"}`
       : botStatus === "stalled"
-        ? "Bot stalled — no recent heartbeat"
+        ? "Bot paused — reconnecting"
         : "Bot off";
 
   // Sparkline inputs for the three stat cards. Points are positioned by real elapsed time
@@ -162,20 +163,20 @@ export default async function DashboardPage() {
   }[] = [
     {
       done: creds.linked,
-      label: "Link your CoinDCX or Binance API keys",
-      hint: "Trading on, withdrawals off. Stored encrypted.",
+      label: "Connect your CoinDCX or Binance account",
+      hint: "Trading on, withdrawals off. Encrypted safely.",
       href: "/account",
     },
     {
       done: strategies.length > 0,
-      label: "Add a strategy",
-      hint: "Preview entries and exits on live data first.",
+      label: "Pick a strategy",
+      hint: "Preview how it performed on past prices first.",
       href: "/strategies",
     },
     {
       done: !!bot.active,
-      label: "Turn the bot on",
-      hint: "Starts in DRY_RUN - no real orders until you go live.",
+      label: "Turn your bot on",
+      hint: "Starts in Practice Mode — zero real money at risk until you switch.",
       href: "/account",
     },
   ];
@@ -226,8 +227,8 @@ export default async function DashboardPage() {
           </h1>
           <p className="mt-0.5 font-mono text-[11px] text-faint">
             {heartbeat
-              ? `last engine heartbeat ${heartbeat} IST`
-              : "engine has not reported yet"}
+              ? `Bot last updated ${heartbeat} IST`
+              : "Waiting for bot to start (takes ~1 minute)"}
           </p>
           {!hasLive && (
             <span className="mt-1.5 inline-block rounded-sm bg-gain/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-gain">
@@ -307,6 +308,14 @@ export default async function DashboardPage() {
               </li>
             ))}
           </ol>
+          {creds.linked && !bot.active && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-accent/5 px-4 py-3">
+              <span className="text-xs text-dim">
+                Exchange connected! Launch your Practice Mode bot right here:
+              </span>
+              <QuickStartButton hasStrategies={strategies.length > 0} />
+            </div>
+          )}
         </section>
       )}
 
@@ -323,7 +332,7 @@ export default async function DashboardPage() {
             deployed in open positions (at cost) - a book figure, not the exchange balance. */}
           <GraphStatCard
             quote={quote}
-            label="Book equity"
+            label={hasLive ? "Available balance" : "Practice balance"}
             value={equity ? inr(equity.equity) : "-"}
             sub={
               equity ? `Practice cash · as of ${equityAsOf}` : "No snapshot yet"
@@ -337,7 +346,7 @@ export default async function DashboardPage() {
             quote={quote}
             label="Unrealized P&L"
             value={equity ? inr(equity.unrealized_pnl) : "-"}
-            sub="Open positions · mark-to-market"
+            sub="Live profit & loss on open trades"
             hint="Paper gain or loss on positions that are still open, marked to the current price. Becomes realized P&L once the position closes."
             tone={
               equity && equity.unrealized_pnl < 0
@@ -352,12 +361,12 @@ export default async function DashboardPage() {
           />
           <GraphStatCard
             quote={quote}
-            label={hasLive ? "Net P&L (live)" : "Net P&L (paper)"}
+            label={hasLive ? "Net P&L (real money)" : "Net P&L (practice)"}
             value={inr(hasLive ? stats.livePnl : stats.paperPnl)}
             sub={
               hasLive
-                ? `${stats.liveTrades} live fills · paper ${inr(stats.paperPnl)}`
-                : `${stats.paperTrades} DRY_RUN fills · no live trades yet`
+                ? `${stats.liveTrades} real-money trades · practice ${inr(stats.paperPnl)}`
+                : `${stats.paperTrades} practice trades · no real-money trades yet`
             }
             hint="Running total of realized profit or loss from closed trades, after all fees. The line is the day-by-day cumulative."
             tone={
@@ -579,8 +588,8 @@ export default async function DashboardPage() {
         </div>
         {tax.sells + (tax.usdt?.sells ?? 0) === 0 ? (
           <p className="px-4 py-6 text-sm text-muted">
-            No live sells this financial year - nothing taxable yet. DRY_RUN
-            fills are simulations and never create a tax liability.
+            No real-money sells this financial year — nothing taxable yet.
+            Practice trades use virtual money and never create a tax liability.
           </p>
         ) : (
           <>

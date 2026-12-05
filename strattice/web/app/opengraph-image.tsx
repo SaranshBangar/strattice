@@ -105,7 +105,7 @@ export default function OgImage() {
           {[
             ["₹0", "free during early access"],
             ["6", "strategy templates"],
-            ["DRY_RUN", "safe by default"],
+            ["Practice Mode", "safe by default"],
           ].map(([n, label]) => (
             <div
               key={label}

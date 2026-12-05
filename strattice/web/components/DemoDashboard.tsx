@@ -95,14 +95,14 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
       <div>
         <h1
           className="flex items-center gap-2.5 font-display text-2xl font-semibold tracking-tight text-gain"
-          title="Bot running · DRY_RUN"
+          title="Bot running · Practice Mode"
         >
           <span
             className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-gain"
             aria-hidden="true"
           />
           Dashboard
-          <span className="sr-only"> — bot running, DRY_RUN</span>
+          <span className="sr-only"> — bot running, Practice Mode</span>
         </h1>
         <p className="mt-0.5 font-mono text-[11px] text-faint">
           sample engine · every trade below is simulated
@@ -114,7 +114,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <GraphStatCard
-          label="Book equity"
+          label="Practice balance"
           value={money(d.latestEquity.equity)}
           sub="Practice cash"
           hint="Practice cash left after money currently deployed in open trades - not an exchange wallet balance. Add Unrealized P&L to see full net worth."
@@ -125,7 +125,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
         <GraphStatCard
           label="Unrealized P&L"
           value={money(d.latestEquity.unrealized_pnl)}
-          sub="Open positions · mark-to-market"
+          sub="Live profit & loss on open trades"
           hint="Paper gain or loss on positions that are still open, marked to the current price. Becomes realized P&L once the position closes."
           tone={
             d.latestEquity.unrealized_pnl < 0
@@ -139,9 +139,9 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
           fmt={money}
         />
         <GraphStatCard
-          label="Net P&L (paper)"
+          label="Net P&L (practice)"
           value={money(d.stats.paperPnl)}
-          sub={`${d.stats.paperTrades} DRY_RUN fills`}
+          sub={`${d.stats.paperTrades} practice trades`}
           hint="Running total of realized profit or loss from closed trades, after fees. The line is the day-by-day cumulative."
           tone={
             d.stats.paperPnl < 0
