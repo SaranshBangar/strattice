@@ -114,7 +114,7 @@ export function LiveChart() {
   return (
     <section className="card overflow-hidden">
       <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-baseline gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           {stale ? (
             <span
               className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.18em] text-accent"

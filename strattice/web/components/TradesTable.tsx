@@ -78,7 +78,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
       return dir === "asc" ? cmp : -cmp;
     });
     return rows;
-  }, [trades, search, strategy, side, sort, dir]);
+  }, [trades, search, strategy, side, mode, sort, dir]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const clampedPage = Math.min(page, totalPages);
@@ -144,7 +144,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
     };
 
   return (
-    <section id="trades" className="card scroll-mt-20">
+    <section id="trades" className="card min-w-0 overflow-hidden scroll-mt-20">
       <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
           Trade history
@@ -166,6 +166,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
               <path strokeLinecap="round" d="m17 17-3.5-3.5" />
             </svg>
             <input
+              maxLength={100}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);

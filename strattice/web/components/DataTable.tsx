@@ -27,7 +27,7 @@ const toneClass: Record<CellTone, string> = {
 
 export function DataTable({ title, head, rows, empty, align }: DataTableProps) {
   return (
-    <section className="card">
+    <section className="card min-w-0 overflow-hidden">
       {title && (
         <div className="px-4 py-3">
           <h3 className="font-display text-sm font-semibold tracking-tight text-dim">

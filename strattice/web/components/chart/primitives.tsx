@@ -90,10 +90,13 @@ export function ChartFrame({
   fadeTicks?: boolean;
   children: ReactNode;
 }) {
+  const maxChars = yTicks.reduce((m, v) => Math.max(m, fmtY(v).length), 0);
+  const yWidth = `${Math.max(3.75, Math.ceil(maxChars * 0.44 * 4) / 4 + 0.75)}rem`;
+
   return (
     <div>
       {legend && <div className="mb-2.5 flex justify-end">{legend}</div>}
-      <div className="grid" style={{ gridTemplateColumns: "3.75rem 1fr" }}>
+      <div className="grid" style={{ gridTemplateColumns: `${yWidth} minmax(0, 1fr)` }}>
         {/* Y axis */}
         <div className="relative" style={{ height }}>
           {yTicks.map((v, i) => (
@@ -123,7 +126,7 @@ export function ChartFrame({
       {note && (
         <p
           className="mt-2 text-[11px] leading-relaxed text-faint"
-          style={{ paddingLeft: "3.75rem" }}
+          style={{ paddingLeft: yWidth }}
         >
           {note}
         </p>
