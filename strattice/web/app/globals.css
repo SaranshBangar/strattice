@@ -8,6 +8,11 @@
   --font-mono: "IBM Plex Mono";
 }
 
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   @apply bg-bg text-fg font-sans antialiased;
 }
@@ -238,7 +243,7 @@ body {
   transform: translateX(-50%) translateY(2px);
   z-index: 40;
   width: max-content;
-  max-width: 16rem;
+  max-width: min(16rem, calc(100vw - 2rem));
   padding: 0.5rem 0.625rem;
   border-radius: 0.5rem;
   background: #1a1f2e;
