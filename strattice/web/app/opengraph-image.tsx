@@ -2,11 +2,11 @@ import { ImageResponse } from "next/og";
 
 // Branded 1200x630 social/share card, generated on the edge. A real OG image
 // (vs. reusing the 512px favicon) is what makes shared links render as a rich
-// card on Google, X, WhatsApp, Slack etc. — which drives click-through, the
+// card on Google, X, WhatsApp, Slack etc., which drives click-through, the
 // signal that actually moves rankings.
 export const runtime = "edge";
 export const alt =
-  "Strattice — algorithmic trading on your own CoinDCX or Binance account";
+  "Strattice: algorithmic trading on your own CoinDCX or Binance account";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -95,7 +95,7 @@ export default function OgImage() {
             <span style={{ color: ACCENT }}>own</span> account.
           </div>
           <div style={{ fontSize: 30, color: MUTED, maxWidth: 860 }}>
-            Backtest-proven strategies, paper-trading first — every number net of
+            Backtest-proven strategies, paper-trading first, with every number net of
             India&apos;s fees, GST and TDS.
           </div>
         </div>

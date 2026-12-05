@@ -1,5 +1,5 @@
 /** Safely format a single CSV cell while neutralizing spreadsheet formula injection
- *  (=, +, -, @, tab, CR starters — including after leading spaces). Plain signed
+ *  (=, +, -, @, tab, CR starters, including after leading spaces). Plain signed
  *  numbers (like negative P&L) are preserved unquoted. */
 export function csvCell(v: unknown): string {
   let s = String(v ?? "");

@@ -20,6 +20,21 @@ import {
 import { sanitizeParams } from "@/lib/strategy-sim";
 import { GO_LIVE_PHRASE } from "@/lib/risk";
 import { sanitizeCustomDef } from "@/lib/custom-strategy";
+import { encrypt } from "@/lib/crypto";
+import {
+  getRedactedEmailOverview,
+  isValidEmailAddress,
+  sendAdminEmailBatch,
+  sendAdminTestEmail,
+  type RedactedEmailOverview,
+} from "@/lib/email";
+import {
+  sanitizeEmailHeader,
+  validateAdminEmailContent,
+  validateWebhookUrl,
+  type AdminEmailFilter,
+  type EmailProvider,
+} from "@/lib/email-admin";
 import { sendApiKeyEmail } from "@/lib/email";
 import { sendTelegram, telegramConfigured, bullets } from "@/lib/telegram";
 import { isCurrencyCode } from "@/lib/currencies";
@@ -204,12 +219,18 @@ export async function addStrategiesAction(
 
 export async function toggleStrategyAction(id: string, enabled: boolean) {
   const userId = await requireUserId();
+  if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    throw new Error("Invalid strategy id.");
+  }
   await q.setStrategyEnabled(userId, id, Boolean(enabled));
   revalidatePath("/strategies");
 }
 
 export async function removeStrategyAction(id: string) {
   const userId = await requireUserId();
+  if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    throw new Error("Invalid strategy id.");
+  }
   await q.removeStrategy(userId, id);
   revalidatePath("/strategies");
 }
@@ -278,7 +299,10 @@ export async function setBotAction(patch: {
  *  enabled, and the user must have typed the confirmation phrase. */
 export async function goLiveAction(confirmPhrase: string) {
   const userId = await requireUserId();
-  if (confirmPhrase.trim().toUpperCase() !== GO_LIVE_PHRASE)
+  if (
+    typeof confirmPhrase !== "string" ||
+    confirmPhrase.trim().toUpperCase() !== GO_LIVE_PHRASE
+  )
     throw new Error(`Type "${GO_LIVE_PHRASE}" to confirm.`);
   const [creds, strategies] = await Promise.all([
     q.credentialsLinked(userId),
@@ -320,7 +344,7 @@ export async function saveTelegramNotificationsAction(
   if (!rateLimit(`tg:${userId}`, 5, 3600_000)) {
     throw new Error("Too many Telegram test requests. Wait a little before retrying.");
   }
-  const id = chatId.trim();
+  const id = typeof chatId === "string" ? chatId.trim() : "";
   if (!/^\d{5,20}$/.test(id)) {
     throw new Error(
       "Enter your personal numeric chat id from @userinfobot (positive digits only).",
@@ -422,21 +446,34 @@ export async function cancelSubscriptionAction() {
 // ---------- admin (owner-only) ----------
 export async function adminSetTierAction(userId: string, tier: string) {
   await requireAdmin();
+  if (
+    typeof userId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(userId.trim())
+  ) {
+    throw new Error("invalid user");
+  }
   if (!Object.hasOwn(TIERS, tier)) throw new Error("invalid tier");
-  const existing = await q.getSubscription(userId);
+  const cleanId = userId.trim();
+  const existing = await q.getSubscription(cleanId);
   if (
     existing?.cashfree_sub_id &&
     (existing.status === "active" || existing.status === "past_due")
   ) {
     await cancelSubscription(existing.cashfree_sub_id);
   }
-  await q.adminSetTier(userId, tier);
+  await q.adminSetTier(cleanId, tier);
   revalidatePath("/admin");
 }
 
 export async function adminDisableBotAction(userId: string) {
   await requireAdmin();
-  await q.adminDisableBot(userId);
+  if (
+    typeof userId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(userId.trim())
+  ) {
+    throw new Error("invalid user");
+  }
+  await q.adminDisableBot(userId.trim());
   revalidatePath("/admin");
 }
 
@@ -502,5 +539,295 @@ export async function quickStartPracticeAction(): Promise<{
   return {
     addedStarter,
     exchangeLabel: EXCHANGE_META[creds.exchange].label,
+  };
+}
+
+// ---------- admin email service (owner-only) ----------
+const VALID_SEGMENTS = new Set([
+  "",
+  "verified",
+  "linked",
+  "no_keys",
+  "bot_active",
+  "bot_live",
+  "bot_practice",
+  "linked_bot_off",
+  "suppressed",
+]);
+
+function sanitizeEmailFilter(raw: unknown): AdminEmailFilter {
+  const f = (raw && typeof raw === "object" ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  const segment = VALID_SEGMENTS.has(String(f.segment ?? ""))
+    ? (String(f.segment ?? "") as AdminEmailFilter["segment"])
+    : "";
+  const exchange =
+    f.exchange === "coindcx" || f.exchange === "binance" ? f.exchange : "";
+  const tierRaw = String(f.tier ?? "");
+  const tier = Object.hasOwn(TIERS, tierRaw)
+    ? (tierRaw as AdminEmailFilter["tier"])
+    : "";
+  const qStr = String(f.q ?? "").trim().slice(0, 100);
+  const excludedUserIds = Array.isArray(f.excludedUserIds)
+    ? f.excludedUserIds
+        .map((id) => String(id).trim())
+        .filter((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id))
+        .slice(0, 200)
+    : [];
+  return { segment, exchange, tier, q: qStr, excludedUserIds };
+}
+
+export async function adminGetEmailOverviewAction(): Promise<{
+  status: RedactedEmailOverview;
+  logs: q.AdminEmailLogRow[];
+}> {
+  await requireAdmin();
+  const [status, logs] = await Promise.all([
+    getRedactedEmailOverview(),
+    q.listAdminEmailLogs(15),
+  ]);
+  return { status, logs };
+}
+
+export async function adminSaveEmailSettingsAction(input: {
+  provider: EmailProvider;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpUser?: string;
+  smtpPassword?: string;
+  smtpFrom?: string;
+  smtpFromName?: string;
+  resendApiKey?: string;
+  webhookUrl?: string;
+}): Promise<RedactedEmailOverview> {
+  const admin = await requireAdmin();
+  const provider: EmailProvider =
+    input.provider === "resend" || input.provider === "webhook"
+      ? input.provider
+      : "smtp";
+
+  const existing = await q.getEmailSettingsRow();
+
+  const smtpHost =
+    sanitizeEmailHeader(String(input.smtpHost || "smtp.gmail.com")).slice(
+      0,
+      120,
+    ) || "smtp.gmail.com";
+  const parsedPort = Number(input.smtpPort || 587);
+  const smtpPort =
+    Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+      ? parsedPort
+      : 587;
+  const smtpUser = sanitizeEmailHeader(String(input.smtpUser || "")).slice(
+    0,
+    254,
+  );
+  if (smtpUser && !isValidEmailAddress(smtpUser)) {
+    throw new Error("Enter a valid SMTP username email address.");
+  }
+  const smtpFromRaw = sanitizeEmailHeader(
+    String(input.smtpFrom || smtpUser || ""),
+  ).slice(0, 254);
+  if (smtpFromRaw && !isValidEmailAddress(smtpFromRaw)) {
+    throw new Error("Enter a valid Sender (From) email address.");
+  }
+  const smtpFromName =
+    sanitizeEmailHeader(String(input.smtpFromName || "Strattice")).slice(
+      0,
+      64,
+    ) || "Strattice";
+
+  const rawPass =
+    typeof input.smtpPassword === "string" ? input.smtpPassword.trim() : "";
+  const smtpPassEnc = rawPass
+    ? await encrypt(rawPass.slice(0, 256))
+    : existing?.smtp_pass_enc ?? null;
+
+  const rawResend =
+    typeof input.resendApiKey === "string" ? input.resendApiKey.trim() : "";
+  const resendApiKeyEnc = rawResend
+    ? await encrypt(rawResend.slice(0, 256))
+    : existing?.resend_api_key_enc ?? null;
+
+  const rawWebhook =
+    typeof input.webhookUrl === "string" ? input.webhookUrl.trim() : "";
+  let webhookUrlEnc = existing?.webhook_url_enc ?? null;
+  if (rawWebhook) {
+    const safeUrl = validateWebhookUrl(rawWebhook);
+    webhookUrlEnc = await encrypt(safeUrl);
+  }
+
+  await q.saveEmailSettingsRow({
+    provider,
+    smtpHost,
+    smtpPort,
+    smtpUser: smtpUser || null,
+    smtpPassEnc,
+    smtpFrom: smtpFromRaw || null,
+    smtpFromName,
+    resendApiKeyEnc,
+    webhookUrlEnc,
+    updatedBy: admin.email,
+  });
+
+  revalidatePath("/admin");
+  return getRedactedEmailOverview();
+}
+
+export async function adminResetEmailSettingsAction(): Promise<RedactedEmailOverview> {
+  await requireAdmin();
+  await q.resetEmailSettingsRow();
+  revalidatePath("/admin");
+  return getRedactedEmailOverview();
+}
+
+export async function adminSendTestEmailAction(draft?: unknown): Promise<{
+  ok: boolean;
+  recipient: string;
+  provider: EmailProvider;
+  error?: string;
+}> {
+  const admin = await requireAdmin();
+  if (!rateLimit(`admin-email-test:${admin.id}`, 10, 600_000)) {
+    throw new Error("Too many test emails. Wait a few minutes before retrying.");
+  }
+  const content =
+    draft && typeof draft === "object"
+      ? validateAdminEmailContent(draft)
+      : undefined;
+  const res = await sendAdminTestEmail(admin.email, admin.name, content);
+  return { ...res, recipient: admin.email };
+}
+
+export async function adminPreviewMassEmailAction(filterRaw: unknown): Promise<{
+  total: number;
+  recipients: q.AdminEmailRecipient[];
+}> {
+  await requireAdmin();
+  const filter = sanitizeEmailFilter(filterRaw);
+  return q.queryAdminEmailRecipients(filter, 100);
+}
+
+export async function adminSendMassEmailAction(
+  filterRaw: unknown,
+  contentRaw: unknown,
+): Promise<{
+  matched: number;
+  delivered: number;
+  failed: number;
+  provider: EmailProvider;
+  errors: string[];
+}> {
+  const admin = await requireAdmin();
+  if (!rateLimit(`admin-mass-email:${admin.id}`, 5, 600_000)) {
+    throw new Error(
+      "Too many broadcast sends in 10 minutes. Wait a few minutes before sending another.",
+    );
+  }
+  const filter = sanitizeEmailFilter(filterRaw);
+  const content = validateAdminEmailContent(contentRaw);
+  const { total, recipients } = await q.queryAdminEmailRecipients(filter, 500);
+  if (recipients.length === 0) {
+    return {
+      matched: 0,
+      delivered: 0,
+      failed: 0,
+      provider: (await getRedactedEmailOverview()).provider,
+      errors: ["No matching recipients for these filters."],
+    };
+  }
+  const res = await sendAdminEmailBatch(
+    recipients.map((r) => ({ email: r.email, name: r.name })),
+    content,
+  );
+  await q.logAdminEmailSend({
+    kind: content.kind,
+    subject: content.subject,
+    recipientCount: recipients.length,
+    deliveredCount: res.delivered,
+    failedCount: res.failed,
+    provider: res.provider,
+    sentBy: admin.email,
+  });
+  revalidatePath("/admin");
+  return {
+    matched: total,
+    delivered: res.delivered,
+    failed: res.failed,
+    provider: res.provider,
+    errors: res.errors,
+  };
+}
+
+export async function adminSetUserEmailSuppressionAction(
+  userId: string,
+  suppressed: boolean,
+  reason?: string,
+) {
+  const admin = await requireAdmin();
+  if (
+    typeof userId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(userId.trim())
+  ) {
+    throw new Error("Invalid user id.");
+  }
+  const cleanReason =
+    typeof reason === "string"
+      ? sanitizeEmailHeader(reason).slice(0, 160) || null
+      : null;
+  await q.setUserEmailSuppression(
+    userId.trim(),
+    Boolean(suppressed),
+    cleanReason,
+    admin.email,
+  );
+  revalidatePath("/admin");
+}
+
+export async function adminSendDirectEmailAction(
+  userId: string,
+  contentRaw: unknown,
+): Promise<{
+  ok: boolean;
+  email: string;
+  provider: EmailProvider;
+  error?: string;
+}> {
+  const admin = await requireAdmin();
+  if (!rateLimit(`admin-direct-email:${admin.id}`, 20, 600_000)) {
+    throw new Error("Too many direct emails sent recently. Please pause briefly.");
+  }
+  if (
+    typeof userId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(userId.trim())
+  ) {
+    throw new Error("Invalid user id.");
+  }
+  const contact = await q.getUserContact(userId.trim());
+  if (!contact?.email) {
+    throw new Error("User account not found.");
+  }
+  const content = validateAdminEmailContent(contentRaw);
+  const res = await sendAdminEmailBatch(
+    [{ email: contact.email, name: contact.name }],
+    content,
+  );
+  await q.logAdminEmailSend({
+    kind: `direct:${content.kind}`,
+    subject: content.subject,
+    recipientCount: 1,
+    deliveredCount: res.delivered,
+    failedCount: res.failed,
+    provider: res.provider,
+    sentBy: admin.email,
+  });
+  revalidatePath("/admin");
+  return {
+    ok: res.delivered === 1 && res.failed === 0,
+    email: contact.email,
+    provider: res.provider,
+    error: res.errors[0],
   };
 }

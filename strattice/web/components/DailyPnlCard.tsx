@@ -53,7 +53,7 @@ export function DailyPnlCard({
         />
       </div>
       <p className="px-4 pb-3 text-[11px] leading-relaxed text-faint [html.pro_&]:hidden">
-        Each bar is one day&apos;s result after all fees — green above the
+        Each bar is one day&apos;s result after all fees: green above the
         line, red below. The best and worst days are labelled.
       </p>
     </section>

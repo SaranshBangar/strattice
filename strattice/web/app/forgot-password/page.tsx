@@ -15,12 +15,16 @@ export default function ForgotPasswordPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    const clean = email.trim();
+    if (!clean) return;
+    setEmail(clean);
     setBusy(true);
     // Ignore the result on purpose: showing the same confirmation whether or not the
     // address has an account avoids leaking which emails are registered.
-    await requestPasswordReset({ email, redirectTo: "/reset-password" }).catch(
-      () => {},
-    );
+    await requestPasswordReset({
+      email: clean,
+      redirectTo: "/reset-password",
+    }).catch(() => {});
     setBusy(false);
     setSent(true);
   }
@@ -64,6 +68,7 @@ export default function ForgotPasswordPage() {
                   type="email"
                   placeholder="you@example.com"
                   autoComplete="email"
+                  maxLength={254}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required

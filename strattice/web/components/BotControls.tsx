@@ -134,7 +134,7 @@ export function BotControls({
               <div className="text-sm text-muted">
                 {live
                   ? "Placing real orders on your exchange account."
-                  : "Using virtual money — no real orders are placed."}
+                  : "Using virtual money: no real orders are placed."}
               </div>
             </div>
             <Toggle

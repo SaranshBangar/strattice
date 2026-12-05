@@ -80,7 +80,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
             demo · sample data
           </span>
           <span className="text-sm text-muted">
-            This is what your dashboard looks like once the bot is running —
+            This is what your dashboard looks like once the bot is running:
             90 days of practice trading on a {base} paper base.
           </span>
         </div>
@@ -102,13 +102,13 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
             aria-hidden="true"
           />
           Dashboard
-          <span className="sr-only"> — bot running, Practice Mode</span>
+          <span className="sr-only"> (bot running, Practice Mode)</span>
         </h1>
         <p className="mt-0.5 font-mono text-[11px] text-faint">
           sample engine · every trade below is simulated
         </p>
         <span className="mt-1.5 inline-block rounded-sm bg-gain/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-gain">
-          practice mode — no real money at risk
+          practice mode (no real money at risk)
         </span>
       </div>
 
@@ -195,7 +195,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
             <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
               Win / loss · closed sells
             </h3>
-            <InfoHint text="Of every trade the bot closed, how many made money. High isn't everything — a few big wins can beat many small ones." />
+            <InfoHint text="Of every trade the bot closed, how many made money. High isn't everything: a few big wins can beat many small ones." />
           </div>
           <div className="grid place-items-center p-6">
             <WinRateDonut wins={d.stats.wins} losses={d.stats.losses} />
@@ -237,7 +237,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
       <section className="card relative overflow-hidden px-6 py-10 text-center">
         <p className="eyebrow">This could be your bot</p>
         <h2 className="mx-auto mt-3 max-w-xl font-display text-2xl font-bold leading-tight tracking-tight">
-          Every number above was earned in paper mode — yours starts the same
+          Every number above was earned in paper mode, and yours starts the same
           safe way.
         </h2>
         <div className="mt-5 flex justify-center gap-3">

@@ -279,6 +279,7 @@ export function StrategyBuilder({
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={def.name}
+          maxLength={60}
           onChange={(e) =>
             setDef((d) => ({ ...d, name: e.target.value.slice(0, 60) }))
           }

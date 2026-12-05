@@ -49,6 +49,13 @@ export function NotificationSettings({
   function connectTelegram() {
     const id = draft.trim();
     if (!id) return;
+    if (!/^\d{5,20}$/.test(id)) {
+      toast(
+        "Enter your personal numeric chat id from @userinfobot (digits only).",
+        "error",
+      );
+      return;
+    }
     start(async () => {
       try {
         const res = await saveTelegramNotificationsAction(id);
@@ -175,6 +182,7 @@ export function NotificationSettings({
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && connectTelegram()}
                   inputMode="numeric"
+                  maxLength={20}
                   placeholder="123456789"
                   aria-label="Telegram chat id"
                   className={`${inputClass} max-w-[200px] font-mono`}

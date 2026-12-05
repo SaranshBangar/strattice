@@ -49,25 +49,25 @@ const QUESTIONS: { q: string; options: string[] }[] = [
   {
     q: "How often do you want the bot to trade?",
     options: [
-      "Rarely — a few patient trades a year is fine",
-      "More often — act whenever something genuinely breaks out",
-      "No preference — whatever has performed best",
+      "Rarely (a few patient trades a year is fine)",
+      "More often (act whenever something genuinely breaks out)",
+      "No preference (whatever has performed best)",
     ],
   },
   {
     q: "What should the selection optimize for?",
     options: [
-      "Most profitable — rank purely on measured returns",
-      "Steadier ride — shallower swings over peak returns",
-      "Balanced — returns first, but lean on the calmer engines",
+      "Most profitable (rank purely on measured returns)",
+      "Steadier ride (shallower swings over peak returns)",
+      "Balanced (returns first, but lean on the calmer engines)",
     ],
   },
   {
     q: "How many coins do you want trading at once?",
     options: [
       "Focus on a single coin",
-      "A small basket — up to 3 coins",
-      "Diversify — up to 6 coins",
+      "A small basket (up to 3 coins)",
+      "Diversify (up to 6 coins)",
     ],
   },
 ];
@@ -260,7 +260,7 @@ export function StrategyAutoPick({
         await ensureRecommended();
         toast(
           toAdd.length || toEnable.length
-            ? `Added ${toAdd.length}, enabled ${toEnable.length} — current strategies untouched`
+            ? `Added ${toAdd.length}, enabled ${toEnable.length} (current strategies untouched)`
             : "All recommended strategies are already in place",
           "success",
         );
@@ -288,7 +288,7 @@ export function StrategyAutoPick({
         await ensureRecommended();
         for (const s of removed) await removeStrategyAction(s.id);
         toast(
-          `Strategies replaced — ${plan.recs.length} recommended, ${removed.length} removed`,
+          `Strategies replaced: ${plan.recs.length} recommended, ${removed.length} removed`,
           "success",
         );
         close();
@@ -379,7 +379,7 @@ export function StrategyAutoPick({
       ) : (
         <div className="mt-3">
           <p className="text-xs text-muted">
-            Recommended for your answers — the best-fitting strategy on each of{" "}
+            Recommended for your answers: the best-fitting strategy on each of{" "}
             {plan!.recs.length} {plan!.recs.length === 1 ? "coin" : "coins"},
             ranked on realized P&amp;L where there is live history and on
             backtested net return otherwise.
@@ -417,7 +417,7 @@ export function StrategyAutoPick({
                   )}
                   {r.existing && !r.existing.enabled && (
                     <span className="text-[11px] text-faint">
-                      currently disabled — will be enabled
+                      currently disabled (will be enabled)
                     </span>
                   )}
                 </li>

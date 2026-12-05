@@ -115,7 +115,7 @@ export function StrategyQuiz() {
           </ul>
           {runnerMeta && (
             <p className="mt-3 text-xs text-faint">
-              Close second: {runnerMeta.label} — worth previewing too.
+              Close second: {runnerMeta.label} (worth previewing too).
             </p>
           )}
           <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -135,7 +135,7 @@ export function StrategyQuiz() {
             </button>
           </div>
           <p className="mt-4 font-mono text-[10px] uppercase tracking-wider text-faint">
-            a starting point, not advice — every template previews on real data
+            a starting point, not advice: every template previews on real data
             before you commit
           </p>
         </div>

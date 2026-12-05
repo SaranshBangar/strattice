@@ -13,7 +13,7 @@ export const GLOSSARY = {
   "take-profit":
     "A pre-set exit that sells automatically once a trade has gained a chosen amount - it locks the win in.",
   "paper trading":
-    "Practice Mode: the bot trades virtual money on real live prices. Every result is simulated — nothing real is at risk.",
+    "Practice Mode: the bot trades virtual money on real live prices. Every result is simulated, so nothing real is at risk.",
   "moving average":
     "The average price over the last N candles, drawn as a smooth line. Price crossing above or below it is a classic trend signal.",
   "win rate":

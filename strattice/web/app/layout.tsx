@@ -72,7 +72,7 @@ export const metadata: Metadata = {
         url: "/opengraph-image",
         width: 1200,
         height: 630,
-        alt: "Strattice — algorithmic trading on your own CoinDCX or Binance account",
+        alt: "Strattice: algorithmic trading on your own CoinDCX or Binance account",
       },
     ],
   },

@@ -29,17 +29,17 @@ export const QUIZ: QuizQuestion[] = [
     q: "How often would you like the bot to trade?",
     options: [
       {
-        label: "Rarely — a few careful trades a year is fine",
+        label: "Rarely (a few careful trades a year is fine)",
         trait: "you prefer patience over constant action",
         weights: { trend_regime: 3, tsmom: 3, donchian_trend: 2, supertrend: 1 },
       },
       {
-        label: "Now and then — when something genuinely breaks out",
+        label: "Now and then (when something genuinely breaks out)",
         trait: "you want the bot acting only on decisive moves",
         weights: { momentum: 3, bb_breakout: 2, macd_trend: 2, vol_expansion: 1 },
       },
       {
-        label: "No preference — whatever historically works",
+        label: "No preference (whatever historically works)",
         trait: "you care about results, not activity",
         weights: { bb_breakout: 2, donchian_trend: 2, vol_expansion: 1, tsmom: 1 },
       },
@@ -49,7 +49,7 @@ export const QUIZ: QuizQuestion[] = [
     q: "A trade is up 8%, then slips back to +3%. What should the bot do?",
     options: [
       {
-        label: "Hold on — the occasional big win pays for everything",
+        label: "Hold on (the occasional big win pays for everything)",
         trait: "you can sit through swings to catch the big moves",
         weights: { tsmom: 3, trend_regime: 2, donchian_trend: 2, momentum: 1 },
       },
@@ -69,7 +69,7 @@ export const QUIZ: QuizQuestion[] = [
     q: "How far below its best level could your balance dip before you'd lose sleep?",
     options: [
       {
-        label: "A few percent — I'd rather exit early and often",
+        label: "A few percent (I'd rather exit early and often)",
         trait: "you want drawdowns kept shallow",
         weights: { bb_breakout: 3, supertrend: 2, donchian_trend: 1 },
       },

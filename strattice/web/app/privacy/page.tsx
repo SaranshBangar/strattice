@@ -33,22 +33,22 @@ export default function PrivacyPage() {
       <H>What we collect</H>
       <ul className="mt-2 list-disc pl-5">
         <LI>
-          <span className="text-dim">Account data</span> — your email, optional name, and authentication credentials (or a Google account identifier
+          <span className="text-dim">Account data:</span> your email, optional name, and authentication credentials (or a Google account identifier
           if you sign in with Google).
         </LI>
         <LI>
-          <span className="text-dim">Exchange API keys</span> — the CoinDCX or Binance API key and secret you choose to link, stored encrypted at rest and never
+          <span className="text-dim">Exchange API keys:</span> the CoinDCX or Binance API key and secret you choose to link, stored encrypted at rest and never
           displayed back.
         </LI>
         <LI>
-          <span className="text-dim">Trading and bot data</span> — the strategies you configure and the trades, positions, and equity snapshots your
+          <span className="text-dim">Trading and bot data:</span> the strategies you configure and the trades, positions, and equity snapshots your
           bot produces, so the dashboard can show them.
         </LI>
         <LI>
-          <span className="text-dim">Preferences</span> — notification and display-currency settings, including a Telegram chat id if you add one.
+          <span className="text-dim">Preferences:</span> notification and display-currency settings, including a Telegram chat id if you add one.
         </LI>
         <LI>
-          <span className="text-dim">Technical data</span> — basic request metadata (such as IP address) used for security and rate limiting.
+          <span className="text-dim">Technical data:</span> basic request metadata (such as IP address) used for security and rate limiting.
         </LI>
       </ul>
 
@@ -77,7 +77,7 @@ export default function PrivacyPage() {
 
       <H>Retention</H>
       <P>
-        We keep your data while your account is active. When you delete your account, associated data — including your encrypted API keys — is
+        We keep your data while your account is active. When you delete your account, associated data (including your encrypted API keys) is
         removed. Some records may be retained where required by law.
       </P>
 

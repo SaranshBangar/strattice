@@ -43,7 +43,7 @@ export default function TermsPage() {
       <H>3. Trading risk</H>
       <P>
         Crypto assets are volatile and, in many jurisdictions, unregulated. Algorithmic strategies can and do lose money, and simulated or historical
-        performance never guarantees future results. The Service starts every bot in DRY_RUN (simulation) mode; arming live trading is an explicit,
+        performance never guarantees future results. The Service starts every bot in Practice Mode (simulation); arming live trading is an explicit,
         deliberate action you take. Only trade with funds you can afford to lose.
       </P>
 

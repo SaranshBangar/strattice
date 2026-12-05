@@ -10,6 +10,7 @@ import {
   marketFor,
   type Exchange,
 } from "./exchanges";
+import { escapeLike, type AdminEmailFilter } from "./email-admin";
 
 // ---------- subscription / tier ----------
 export interface SubRow {
@@ -860,10 +861,28 @@ export interface AdminUser {
   last_heartbeat: number | null;
   linked: number;
   trades: number;
+  email_suppressed: number;
 }
 
 const NOW_S = "cast(strftime('%s','now') as integer)";
 const PAYING = `s.status = 'active' and s.cashfree_sub_id is not null and s.tier != 'free' and s.period_end is not null and s.period_end > ${NOW_S}`;
+
+const EMAIL_SUPPRESSIONS_DDL = `create table if not exists email_suppressions (
+  user_id       text primary key references user(id) on delete cascade,
+  reason        text,
+  suppressed_at text not null default (datetime('now')),
+  suppressed_by text
+)`;
+
+async function withSuppressionsTable<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!String(e).includes("no such table: email_suppressions")) throw e;
+    await d1Query(EMAIL_SUPPRESSIONS_DDL);
+    return fn();
+  }
+}
 
 export async function listUsersAdmin(
   search = "",
@@ -877,28 +896,33 @@ export async function listUsersAdmin(
 }> {
   const p = Math.max(1, page);
   const size = Math.min(100, Math.max(5, pageSize));
-  const like = `%${search.trim().toLowerCase()}%`;
-  const [countRow, rows] = await Promise.all([
-    d1First<{ n: number }>(
-      "select count(*) as n from user where lower(email) like ?",
-      [like],
-    ),
-    d1Query<AdminUser>(
-      `select u.id, u.email, u.name, u.createdAt as created_at,
-              coalesce(s.tier,'free') as tier, coalesce(s.status,'-') as status, s.period_end,
-              coalesce(b.active,0) as bot_active, coalesce(b.live,0) as bot_live, b.last_heartbeat,
-              (case when c.user_id is not null then 1 else 0 end) as linked,
-              (select count(*) from trades t where t.user_id = u.id) as trades
-       from user u
-       left join subscriptions s on s.user_id = u.id
-       left join bot_state b on b.user_id = u.id
-       left join exchange_credentials c on c.user_id = u.id
-       where lower(u.email) like ?
-       order by u.createdAt desc
-       limit ? offset ?`,
-      [like, size, (p - 1) * size],
-    ),
-  ]);
+  const cleanSearch = search.trim().slice(0, 100).toLowerCase();
+  const like = `%${escapeLike(cleanSearch)}%`;
+  const [countRow, rows] = await withSuppressionsTable(() =>
+    Promise.all([
+      d1First<{ n: number }>(
+        "select count(*) as n from user where lower(email) like ? escape '\\'",
+        [like],
+      ),
+      d1Query<AdminUser>(
+        `select u.id, u.email, u.name, u.createdAt as created_at,
+                coalesce(s.tier,'free') as tier, coalesce(s.status,'-') as status, s.period_end,
+                coalesce(b.active,0) as bot_active, coalesce(b.live,0) as bot_live, b.last_heartbeat,
+                (case when c.user_id is not null then 1 else 0 end) as linked,
+                (select count(*) from trades t where t.user_id = u.id) as trades,
+                (case when es.user_id is not null then 1 else 0 end) as email_suppressed
+         from user u
+         left join subscriptions s on s.user_id = u.id
+         left join bot_state b on b.user_id = u.id
+         left join exchange_credentials c on c.user_id = u.id
+         left join email_suppressions es on es.user_id = u.id
+         where lower(u.email) like ? escape '\\'
+         order by u.createdAt desc
+         limit ? offset ?`,
+        [like, size, (p - 1) * size],
+      ),
+    ]),
+  );
   return { rows, total: countRow?.n ?? 0, page: p, pageSize: size };
 }
 
@@ -1189,4 +1213,298 @@ export async function taxReportRows(
      order by ts asc`,
     [userId, startISO, endISO],
   );
+}
+
+// ---------- admin email service ----------
+const EMAIL_SETTINGS_DDL = `create table if not exists email_settings (
+  id                 text primary key default 'singleton',
+  provider           text not null default 'smtp',
+  smtp_host          text,
+  smtp_port          integer,
+  smtp_user          text,
+  smtp_pass_enc      text,
+  smtp_from          text,
+  smtp_from_name     text,
+  resend_api_key_enc text,
+  webhook_url_enc    text,
+  updated_at         text not null default (datetime('now')),
+  updated_by         text
+)`;
+
+const ADMIN_EMAIL_LOGS_DDL = `create table if not exists admin_email_logs (
+  id              text primary key,
+  kind            text not null,
+  subject         text not null,
+  recipient_count integer not null,
+  delivered_count integer not null,
+  failed_count    integer not null default 0,
+  provider        text not null,
+  sent_by         text not null,
+  created_at      text not null default (datetime('now'))
+)`;
+
+async function withEmailSettingsTable<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!String(e).includes("no such table: email_settings")) throw e;
+    await d1Query(EMAIL_SETTINGS_DDL);
+    return fn();
+  }
+}
+
+async function withAdminEmailLogsTable<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!String(e).includes("no such table: admin_email_logs")) throw e;
+    await d1Query(ADMIN_EMAIL_LOGS_DDL);
+    return fn();
+  }
+}
+
+export interface EmailSettingsRow {
+  provider: string;
+  smtp_host: string | null;
+  smtp_port: number | null;
+  smtp_user: string | null;
+  smtp_pass_enc: string | null;
+  smtp_from: string | null;
+  smtp_from_name: string | null;
+  resend_api_key_enc: string | null;
+  webhook_url_enc: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export async function getEmailSettingsRow(): Promise<EmailSettingsRow | null> {
+  return withEmailSettingsTable(() =>
+    d1First<EmailSettingsRow>(
+      `select provider, smtp_host, smtp_port, smtp_user, smtp_pass_enc,
+              smtp_from, smtp_from_name, resend_api_key_enc, webhook_url_enc,
+              updated_at, updated_by
+       from email_settings where id = 'singleton'`,
+    ),
+  );
+}
+
+export async function saveEmailSettingsRow(args: {
+  provider: string;
+  smtpHost: string | null;
+  smtpPort: number | null;
+  smtpUser: string | null;
+  smtpPassEnc: string | null;
+  smtpFrom: string | null;
+  smtpFromName: string | null;
+  resendApiKeyEnc: string | null;
+  webhookUrlEnc: string | null;
+  updatedBy: string;
+}): Promise<void> {
+  await withEmailSettingsTable(() =>
+    d1Query(
+      `insert into email_settings(
+         id, provider, smtp_host, smtp_port, smtp_user, smtp_pass_enc,
+         smtp_from, smtp_from_name, resend_api_key_enc, webhook_url_enc,
+         updated_at, updated_by
+       ) values ('singleton', ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?)
+       on conflict(id) do update set
+         provider=excluded.provider,
+         smtp_host=excluded.smtp_host,
+         smtp_port=excluded.smtp_port,
+         smtp_user=excluded.smtp_user,
+         smtp_pass_enc=excluded.smtp_pass_enc,
+         smtp_from=excluded.smtp_from,
+         smtp_from_name=excluded.smtp_from_name,
+         resend_api_key_enc=excluded.resend_api_key_enc,
+         webhook_url_enc=excluded.webhook_url_enc,
+         updated_at=datetime('now'),
+         updated_by=excluded.updated_by`,
+      [
+        args.provider,
+        args.smtpHost,
+        args.smtpPort,
+        args.smtpUser,
+        args.smtpPassEnc,
+        args.smtpFrom,
+        args.smtpFromName,
+        args.resendApiKeyEnc,
+        args.webhookUrlEnc,
+        args.updatedBy,
+      ],
+    ),
+  );
+}
+
+export async function resetEmailSettingsRow(): Promise<void> {
+  await withEmailSettingsTable(() =>
+    d1Query("delete from email_settings where id = 'singleton'"),
+  );
+}
+
+export async function setUserEmailSuppression(
+  userId: string,
+  suppressed: boolean,
+  reason: string | null,
+  adminEmail: string,
+): Promise<void> {
+  await withSuppressionsTable(async () => {
+    if (suppressed) {
+      await d1Query(
+        `insert into email_suppressions(user_id, reason, suppressed_at, suppressed_by)
+         values (?, ?, datetime('now'), ?)
+         on conflict(user_id) do update set
+           reason=excluded.reason,
+           suppressed_at=datetime('now'),
+           suppressed_by=excluded.suppressed_by`,
+        [userId, reason, adminEmail],
+      );
+    } else {
+      await d1Query("delete from email_suppressions where user_id = ?", [
+        userId,
+      ]);
+    }
+  });
+}
+
+export interface AdminEmailLogRow {
+  id: string;
+  kind: string;
+  subject: string;
+  recipient_count: number;
+  delivered_count: number;
+  failed_count: number;
+  provider: string;
+  sent_by: string;
+  created_at: string;
+}
+
+export async function logAdminEmailSend(args: {
+  kind: string;
+  subject: string;
+  recipientCount: number;
+  deliveredCount: number;
+  failedCount: number;
+  provider: string;
+  sentBy: string;
+}): Promise<void> {
+  await withAdminEmailLogsTable(() =>
+    d1Query(
+      `insert into admin_email_logs(
+         id, kind, subject, recipient_count, delivered_count, failed_count, provider, sent_by
+       ) values (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        randomUUID(),
+        args.kind,
+        args.subject.slice(0, 160),
+        args.recipientCount,
+        args.deliveredCount,
+        args.failedCount,
+        args.provider,
+        args.sentBy,
+      ],
+    ),
+  );
+}
+
+export async function listAdminEmailLogs(
+  limit = 15,
+): Promise<AdminEmailLogRow[]> {
+  return withAdminEmailLogsTable(() =>
+    d1Query<AdminEmailLogRow>(
+      `select id, kind, subject, recipient_count, delivered_count, failed_count, provider, sent_by, created_at
+       from admin_email_logs
+       order by created_at desc
+       limit ?`,
+      [Math.min(50, Math.max(1, limit))],
+    ),
+  );
+}
+
+export interface AdminEmailRecipient {
+  id: string;
+  email: string;
+  name: string | null;
+  email_verified: number;
+  linked: number;
+  exchange: string | null;
+  bot_active: number;
+  bot_live: number;
+  tier: string;
+  email_suppressed: number;
+}
+
+export async function queryAdminEmailRecipients(
+  filter: AdminEmailFilter,
+  limit = 500,
+): Promise<{ total: number; recipients: AdminEmailRecipient[] }> {
+  const conds: string[] = [];
+  const params: unknown[] = [];
+
+  if (filter.segment === "suppressed") {
+    conds.push("es.user_id is not null");
+  } else {
+    conds.push("es.user_id is null");
+    if (filter.segment === "verified") {
+      conds.push("coalesce(u.emailVerified, 0) = 1");
+    } else if (filter.segment === "linked") {
+      conds.push("c.user_id is not null");
+    } else if (filter.segment === "no_keys") {
+      conds.push("c.user_id is null");
+    } else if (filter.segment === "bot_active") {
+      conds.push("coalesce(b.active, 0) = 1");
+    } else if (filter.segment === "bot_live") {
+      conds.push("coalesce(b.active, 0) = 1 and coalesce(b.live, 0) = 1");
+    } else if (filter.segment === "bot_practice") {
+      conds.push("coalesce(b.active, 0) = 1 and coalesce(b.live, 0) = 0");
+    } else if (filter.segment === "linked_bot_off") {
+      conds.push("c.user_id is not null and coalesce(b.active, 0) = 0");
+    }
+  }
+
+  if (filter.exchange === "coindcx" || filter.exchange === "binance") {
+    conds.push("coalesce(c.exchange, '') = ?");
+    params.push(filter.exchange);
+  }
+
+  if (filter.tier) {
+    conds.push("coalesce(s.tier, 'free') = ?");
+    params.push(filter.tier);
+  }
+
+  const cleanQ = (filter.q ?? "").trim().slice(0, 100).toLowerCase();
+  if (cleanQ) {
+    const like = `%${escapeLike(cleanQ)}%`;
+    conds.push(
+      "(lower(u.email) like ? escape '\\' or lower(coalesce(u.name, '')) like ? escape '\\')",
+    );
+    params.push(like, like);
+  }
+
+  const where = conds.length ? `where ${conds.join(" and ")}` : "";
+  const sql = `select u.id, u.email, u.name,
+                      coalesce(u.emailVerified, 0) as email_verified,
+                      (case when c.user_id is not null then 1 else 0 end) as linked,
+                      c.exchange,
+                      coalesce(b.active, 0) as bot_active,
+                      coalesce(b.live, 0) as bot_live,
+                      coalesce(s.tier, 'free') as tier,
+                      (case when es.user_id is not null then 1 else 0 end) as email_suppressed
+               from user u
+               left join exchange_credentials c on c.user_id = u.id
+               left join bot_state b on b.user_id = u.id
+               left join subscriptions s on s.user_id = u.id
+               left join email_suppressions es on es.user_id = u.id
+               ${where}
+               order by u.createdAt desc
+               limit 1000`;
+
+  const rows = await withExchangeColumn(() =>
+    withSuppressionsTable(() => d1Query<AdminEmailRecipient>(sql, params)),
+  );
+  const excluded = new Set((filter.excludedUserIds ?? []).slice(0, 500));
+  const filtered = rows.filter((r) => !excluded.has(r.id));
+  return {
+    total: filtered.length,
+    recipients: filtered.slice(0, Math.min(500, Math.max(1, limit))),
+  };
 }

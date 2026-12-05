@@ -3,10 +3,13 @@ import Link from "next/link";
 import { getUser } from "@/lib/session";
 import { isAdmin } from "@/lib/admin";
 import * as q from "@/lib/queries";
+import { getRedactedEmailOverview } from "@/lib/email";
 import { TIERS } from "@/lib/entitlements";
 import { StatCard } from "@/components/StatCard";
 import { AdminUserRow } from "@/components/AdminUserRow";
 import { SupervisorControls } from "@/components/SupervisorControls";
+import { AdminTabs } from "@/components/AdminTabs";
+import { AdminEmailService } from "@/components/AdminEmailService";
 
 export const dynamic = "force-dynamic";
 
@@ -19,20 +22,22 @@ export default async function AdminPage({
 }) {
   const user = await getUser();
   if (!user) redirect("/sign-in");
-  if (!isAdmin(user.email)) redirect("/dashboard");
+  if (!user.emailVerified || !isAdmin(user.email)) redirect("/dashboard");
 
   const { q: rawQ, page: rawPage } = await searchParams;
-  const search = (rawQ ?? "").trim();
+  const search = (rawQ ?? "").trim().slice(0, 100);
   const parsedPage = Number(rawPage);
   const page = Number.isFinite(parsedPage)
     ? Math.min(10_000, Math.max(1, Math.trunc(parsedPage)))
     : 1;
   const serverNow = Date.now();
 
-  const [stats, list, supervisor] = await Promise.all([
+  const [stats, list, supervisor, emailOverview, emailLogs] = await Promise.all([
     q.adminStats(),
     q.listUsersAdmin(search, page, 20),
     q.getSupervisorStatus(),
+    getRedactedEmailOverview(),
+    q.listAdminEmailLogs(15),
   ]);
 
   const mrr = Object.entries(stats.byTier).reduce(
@@ -54,47 +59,8 @@ export default async function AdminPage({
   const pageHref = (p: number) =>
     `/admin?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(p) })}`;
 
-  return (
+  const overviewContent = (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight">
-            Admin
-          </h1>
-          <p className="mt-1 font-mono text-xs text-faint">
-            Owner console · {user.email}
-          </p>
-        </div>
-        <span className="rounded-md bg-accent/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-accent">
-          owner
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard
-          label="Users"
-          value={String(stats.users)}
-          sub={`${list.total} shown`}
-        />
-        <StatCard
-          label="Paying"
-          value={String(stats.paying)}
-          sub={`${inr(mrr)} / mo est.`}
-          tone="good"
-        />
-        <StatCard
-          label="Active bots"
-          value={String(stats.activeBots)}
-          sub={`${stats.liveBots} live`}
-          tone={stats.liveBots > 0 ? "warn" : "default"}
-        />
-        <StatCard
-          label="Trades"
-          value={stats.trades.toLocaleString("en-IN")}
-          sub={tierLine}
-        />
-      </div>
-
       <SupervisorControls status={supervisor} serverNow={serverNow} />
 
       <section className="card">
@@ -120,6 +86,7 @@ export default async function AdminPage({
               </svg>
               <input
                 name="q"
+                maxLength={100}
                 defaultValue={search}
                 placeholder="Search by email…"
                 aria-label="Search users by email"
@@ -201,6 +168,61 @@ export default async function AdminPage({
         Plan changes grant a 30-day comp window and take effect on the user's
         next dashboard load. Bot stops apply within one supervisor poll.
       </p>
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold tracking-tight">
+            Admin
+          </h1>
+          <p className="mt-1 font-mono text-xs text-faint">
+            Owner console · {user.email}
+          </p>
+        </div>
+        <span className="rounded-md bg-accent/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-accent">
+          owner
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          label="Users"
+          value={String(stats.users)}
+          sub={`${list.total} shown`}
+        />
+        <StatCard
+          label="Paying"
+          value={String(stats.paying)}
+          sub={`${inr(mrr)} / mo est.`}
+          tone="good"
+        />
+        <StatCard
+          label="Active bots"
+          value={String(stats.activeBots)}
+          sub={`${stats.liveBots} live`}
+          tone={stats.liveBots > 0 ? "warn" : "default"}
+        />
+        <StatCard
+          label="Trades"
+          value={stats.trades.toLocaleString("en-IN")}
+          sub={tierLine}
+        />
+      </div>
+
+      <AdminTabs
+        emailConfigured={emailOverview.configured}
+        overviewContent={overviewContent}
+        emailContent={
+          <AdminEmailService
+            adminEmail={user.email}
+            initialOverview={emailOverview}
+            initialLogs={emailLogs}
+          />
+        }
+      />
     </div>
   );
 }

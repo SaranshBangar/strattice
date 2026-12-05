@@ -181,7 +181,7 @@ export function LiveChart() {
             style={{ height: H }}
           >
             {stale
-              ? "market data unreachable — retrying in the background"
+              ? "market data unreachable, retrying in the background"
               : "connecting to live tape…"}
           </div>
         ) : (

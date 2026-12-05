@@ -472,7 +472,7 @@ export function PriceChart({
             <div>
               <p>Could not load market data for {label(pair)}.</p>
               <p className="mt-1 font-mono text-[11px] text-faint">
-                retrying automatically — your strategies and the bot are not
+                retrying automatically (your strategies and the bot are not
                 affected, this chart is display-only
               </p>
             </div>

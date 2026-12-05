@@ -98,6 +98,7 @@ export function AccountActions() {
               <input
                 id="del-password"
                 type="password"
+                maxLength={128}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="off"
@@ -111,6 +112,7 @@ export function AccountActions() {
               <input
                 id="del-phrase"
                 type="text"
+                maxLength={20}
                 value={phrase}
                 onChange={(e) => setPhrase(e.target.value)}
                 placeholder={`type ${DELETE_PHRASE} to confirm`}

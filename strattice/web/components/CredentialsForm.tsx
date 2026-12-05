@@ -31,7 +31,7 @@ const STEPS: Record<
         "Sign in to CoinDCX and go to Profile → API Dashboard → Create API Key (use the link below the form to jump straight there).",
     },
     {
-      title: "Enable Spot Trading only — never Withdrawals",
+      title: "Enable Spot Trading only (never Withdrawals)",
       detail:
         "Grant permission to read balances and place/cancel orders. Leave withdrawal permissions completely OFF so funds can never leave your account.",
     },
@@ -65,7 +65,7 @@ const STEPS: Record<
     {
       title: "Enable Reading + Spot & Margin Trading only",
       detail:
-        "Check Enable Reading and Enable Spot & Margin Trading. Keep Enable Withdrawals, Futures, and Internal Transfers OFF — Strattice trades spot, long-only.",
+        "Check Enable Reading and Enable Spot & Margin Trading. Keep Enable Withdrawals, Futures, and Internal Transfers OFF: Strattice trades spot, long-only.",
     },
     {
       title: "Review IP Access & 90-day Binance expiry",
@@ -93,10 +93,10 @@ const COMMON_FAQ: readonly { q: string; a: string }[] = [
     a:
       OUTBOUND_STATIC_IPS.length > 0
         ? `Whitelist these permanent static outbound IPv4 address(es) in your CoinDCX (or Binance) API key settings: ${STATIC_IPS_TEXT}. All authenticated order and balance requests route through them.`
-        : "Strattice does not yet have a fixed static IPv4 configured here. In Practice Mode, the engine only reads public market prices and never places real CoinDCX orders — so you can link keys with your own IP to test strategies right away. For Real Money trading without a static IP, Binance lets you create keys without IP locks.",
+        : "Strattice does not yet have a fixed static IPv4 configured here. In Practice Mode, the engine only reads public market prices and never places real CoinDCX orders, so you can link keys with your own IP to test strategies right away. For Real Money trading without a static IP, Binance lets you create keys without IP locks.",
   },
   {
-    q: "My bot is ON — why is Dashboard still waiting for an update?",
+    q: "My bot is ON, so why is Dashboard still waiting for an update?",
     a: "Our trading server checks for updates every minute, so allow 1–2 minutes after turning your bot ON for the first status update to appear. Also verify that at least one strategy is enabled on Strategies and check above for any warning banner asking you to re-save your keys.",
   },
   {
@@ -198,16 +198,24 @@ export function CredentialsForm({
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    const apiKey = String(fd.get("apiKey") || "").trim();
+    const secret = String(fd.get("secret") || "").trim();
+    if (!apiKey || !secret) {
+      toast("Enter both your API key and API secret.", "error");
+      return;
+    }
+    fd.set("apiKey", apiKey);
+    fd.set("secret", secret);
     fd.set("exchange", exchange);
     start(async () => {
       try {
         await saveCredentialsAction(fd);
         toast(
           switching
-            ? `Switched to ${meta.label} — bot reset to Practice Mode for safety`
+            ? `Switched to ${meta.label} (bot reset to Practice Mode for safety)`
             : linked
               ? "API keys replaced"
-              : `${meta.label} linked — next, pick a strategy and turn your bot on`,
+              : `${meta.label} linked: next, pick a strategy and turn your bot on`,
           "success",
         );
         formRef.current?.reset();
@@ -366,6 +374,7 @@ export function CredentialsForm({
           <input
             id="ak-label"
             name="label"
+            maxLength={64}
             placeholder={`My ${meta.label} key`}
             className={inputClass}
           />
@@ -378,6 +387,8 @@ export function CredentialsForm({
             id="ak-key"
             name="apiKey"
             required
+            maxLength={256}
+            spellCheck={false}
             autoComplete="off"
             className={`${inputClass} font-mono`}
           />
@@ -390,6 +401,8 @@ export function CredentialsForm({
             id="ak-secret"
             name="secret"
             required
+            maxLength={256}
+            spellCheck={false}
             type="password"
             autoComplete="off"
             placeholder="••••••••••••••••"
