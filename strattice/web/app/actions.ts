@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getUser, requireUserId, requireAdmin } from "@/lib/session";
 import * as q from "@/lib/queries";
 import {
+  createPrepaidOrder,
   createSubscription,
   cancelSubscription,
   cashfreeMode,
@@ -17,6 +18,17 @@ import {
   type TierName,
   type PickableTemplate,
 } from "@/lib/entitlements";
+import {
+  FOUNDING_PRO_UNTIL_UNIX,
+  FREE_MAX_ACTIVE,
+  PRO_PLANS,
+  isCheckoutEnabled,
+  isFreeStarterTemplate,
+  isPricingEnforced,
+  isProPlanId,
+  isProTier,
+  type ProPlanId,
+} from "@/lib/pricing";
 import { sanitizeParams } from "@/lib/strategy-sim";
 import { GO_LIVE_PHRASE } from "@/lib/risk";
 import { sanitizeCustomDef } from "@/lib/custom-strategy";
@@ -189,10 +201,27 @@ export async function addStrategiesAction(
         'Enable "Allow short-capable strategies" in Settings before adding this template.',
       );
   }
-  const [{ exchange }, existing] = await Promise.all([
+  const [{ exchange }, existing, tier] = await Promise.all([
     q.credentialsLinked(userId),
     q.listStrategies(userId),
+    q.effectiveTier(userId),
   ]);
+  if (isPricingEnforced() && !isProTier(tier.name)) {
+    const disallowed = items.find(
+      (it) => !isFreeStarterTemplate(String(it.template)),
+    );
+    if (disallowed) {
+      throw new Error(
+        "Free accounts include Bollinger Breakout and Donchian Trend. Upgrade to Pro for all 8 templates and Custom Builder.",
+      );
+    }
+    const enabledCount = existing.filter((s) => s.enabled).length;
+    if (enabledCount + items.length > FREE_MAX_ACTIVE) {
+      throw new Error(
+        `Free accounts can run ${FREE_MAX_ACTIVE} active strategy at a time. Upgrade to Pro or remove your existing strategy first.`,
+      );
+    }
+  }
   if (existing.length + items.length > MAX_TOTAL_STRATEGIES) {
     throw new Error(
       `You can keep up to ${MAX_TOTAL_STRATEGIES} strategies per account. Remove unused strategies first.`,
@@ -221,6 +250,26 @@ export async function toggleStrategyAction(id: string, enabled: boolean) {
   const userId = await requireUserId();
   if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
     throw new Error("Invalid strategy id.");
+  }
+  if (Boolean(enabled) && isPricingEnforced()) {
+    const [tier, rows] = await Promise.all([
+      q.effectiveTier(userId),
+      q.listStrategies(userId),
+    ]);
+    if (!isProTier(tier.name)) {
+      const target = rows.find((r) => r.id === id);
+      if (target && !isFreeStarterTemplate(target.template)) {
+        throw new Error(
+          "This strategy template requires Strattice Pro. Upgrade on Billing to re-enable it.",
+        );
+      }
+      const otherEnabled = rows.filter((r) => r.enabled && r.id !== id).length;
+      if (otherEnabled >= FREE_MAX_ACTIVE) {
+        throw new Error(
+          `Free accounts can run ${FREE_MAX_ACTIVE} active strategy at a time. Turn off your other strategy or upgrade to Pro.`,
+        );
+      }
+    }
   }
   await q.setStrategyEnabled(userId, id, Boolean(enabled));
   revalidatePath("/strategies");
@@ -304,10 +353,16 @@ export async function goLiveAction(confirmPhrase: string) {
     confirmPhrase.trim().toUpperCase() !== GO_LIVE_PHRASE
   )
     throw new Error(`Type "${GO_LIVE_PHRASE}" to confirm.`);
-  const [creds, strategies] = await Promise.all([
+  const [creds, strategies, tier] = await Promise.all([
     q.credentialsLinked(userId),
     q.listStrategies(userId),
+    q.effectiveTier(userId),
   ]);
+  if (isPricingEnforced() && !isProTier(tier.name)) {
+    throw new Error(
+      "Real Money trading requires Strattice Pro (₹199/mo). Upgrade on Billing to go live.",
+    );
+  }
   if (!creds.linked)
     throw new Error("Link your exchange API keys before going live.");
   if (!strategies.some((s) => s.enabled))
@@ -404,33 +459,82 @@ export async function setStatWindowAction(statWindow: string) {
   revalidatePath("/dashboard");
 }
 
-// ---------- billing (Cashfree) ----------
-// Pricing is disabled for now (the platform is fully free); checkout is kept behind this
-// guard so the plumbing survives for when plans return, but nothing can start a mandate.
-const PRICING_ENABLED = false;
-
-export async function startSubscriptionAction(tier: string, phone: string) {
-  if (!PRICING_ENABLED)
+// ---------- billing (Cashfree hybrid: Monthly AutoPay + Prepaid 6m/1y Orders) ----------
+export async function startProCheckoutAction(
+  planId: ProPlanId,
+  phone: string,
+): Promise<{
+  kind: "subscription" | "order";
+  sessionId: string;
+  mode: typeof cashfreeMode;
+}> {
+  if (!isCheckoutEnabled()) {
     throw new Error(
-      "Strattice is free right now - there is nothing to subscribe to.",
+      "Paid Pro checkout opens on 1 January 2027. Everything is free during December early access.",
     );
+  }
   const user = await getUser();
   if (!user) throw new Error("unauthorized");
-  if (!PAID_TIERS.includes(tier as TierName)) throw new Error("invalid tier");
-  if (!/^\d{10}$/.test(phone)) throw new Error("enter a 10-digit phone number");
+  if (typeof planId !== "string" || !isProPlanId(planId)) {
+    throw new Error("Select a valid Pro plan.");
+  }
+  const cleanPhone = String(phone || "").trim();
+  if (!/^\d{10}$/.test(cleanPhone)) {
+    throw new Error("Enter a valid 10-digit Indian mobile number.");
+  }
 
-  const subscriptionId = `sub_${Date.now()}_${randomUUID().slice(0, 8)}`;
-  const base = process.env.BETTER_AUTH_URL || "http://localhost:3000";
-  // Persist checkout attempt BEFORE calling Cashfree so a fast webhook never races ahead.
-  await q.createPendingSubscription(user.id, subscriptionId, tier);
-  const res = await createSubscription({
-    subscriptionId,
+  const plan = PRO_PLANS[planId];
+  const base = (process.env.BETTER_AUTH_URL || "http://localhost:3000").replace(
+    /\/+$/,
+    "",
+  );
+  const customer = {
+    name: user.name || user.email,
+    email: user.email,
+    phone: cleanPhone,
+  };
+
+  if (plan.billingType === "subscription") {
+    const subscriptionId = `sub_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    await q.createPendingSubscription(user.id, subscriptionId, "pro");
+    const res = await createSubscription({
+      subscriptionId,
+      userId: user.id,
+      tier: "pro",
+      customer,
+      returnUrl: `${base}/billing?sub=${subscriptionId}`,
+    });
+    return {
+      kind: "subscription",
+      sessionId: res.subscription_session_id,
+      mode: cashfreeMode,
+    };
+  }
+
+  const orderId = `ord_${Date.now()}_${randomUUID().slice(0, 8)}`;
+  await q.createPendingSubscription(user.id, orderId, plan.id);
+  const res = await createPrepaidOrder({
+    orderId,
     userId: user.id,
-    tier: tier as Exclude<TierName, "free">,
-    customer: { name: user.name || user.email, email: user.email, phone },
-    returnUrl: `${base}/billing?sub=${subscriptionId}`,
+    planId: plan.id as "pro_6m" | "pro_yearly",
+    amountInr: plan.priceInr,
+    customer,
+    returnUrl: `${base}/billing?order=${orderId}`,
   });
-  return { sessionId: res.subscription_session_id, mode: cashfreeMode };
+  return {
+    kind: "order",
+    sessionId: res.payment_session_id,
+    mode: cashfreeMode,
+  };
+}
+
+export async function startSubscriptionAction(tier: string, phone: string) {
+  if (!isCheckoutEnabled())
+    throw new Error(
+      "Paid Pro checkout opens on 1 January 2027. Everything is free during December early access.",
+    );
+  if (!PAID_TIERS.includes(tier as TierName)) throw new Error("invalid tier");
+  return startProCheckoutAction("pro_monthly", phone);
 }
 
 export async function cancelSubscriptionAction() {
@@ -475,6 +579,19 @@ export async function adminDisableBotAction(userId: string) {
   }
   await q.adminDisableBot(userId.trim());
   revalidatePath("/admin");
+}
+
+export async function adminGrantFoundingProAction(): Promise<{
+  granted: number;
+  totalUsers: number;
+}> {
+  await requireAdmin();
+  const res = await q.grantFoundingProToExistingUsers(FOUNDING_PRO_UNTIL_UNIX);
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+  revalidatePath("/strategies");
+  revalidatePath("/account");
+  return res;
 }
 
 // ---------- supervisor control (owner-only) ----------

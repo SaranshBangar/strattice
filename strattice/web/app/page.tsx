@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { FaqList } from "@/components/FaqList";
 import { HeroCta } from "@/components/HeroCta";
 import { JsonLd } from "@/components/JsonLd";
@@ -42,7 +43,7 @@ const NUMBERS: [string, string][] = [
   ["8", "daily templates that survived 9 years of two-exchange backtests"],
   ["4", "risk checks in front of every single order"],
   ["0.24–1.5%", "real round-trip cost (Binance – CoinDCX), modeled in every simulation"],
-  ["₹0", "per month while we're in early access"],
+  ["₹0", "through December · Pro starts 1 Jan 2027 (₹199/mo)"],
 ];
 
 const STEPS: [string, string][] = [
@@ -117,8 +118,8 @@ const FAQ: [string, string][] = [
     "Turn the bot off from your account page and no new trades start (takes effect within a minute). One honest detail: a strategy disabled while holding an open trade keeps managing that trade until it closes cleanly.",
   ],
   [
-    "Why is it free?",
-    "Early access. We want real usage and blunt feedback more than early revenue. If paid plans ever arrive you'll be told well in advance, and nothing will ever be charged without your explicit consent.",
+    "How does pricing work?",
+    "Everything stays free through December 2026 so you can paper-trade with live data first. Starting 1 January 2027, Practice Mode (with 2 starter templates and 1 active strategy) stays free forever, while Real Money trading, all 8 templates, the Custom Strategy Builder, and unlimited active strategies move to Pro (₹199/mo, ₹999 for 6 months, or ₹1,499/year). Accounts created before 1 Jan 2027 receive 1 year of Pro free.",
   ],
 ];
 
@@ -374,15 +375,22 @@ export default function Home() {
         </Reveal>
       </section>
 
-      {/* Everything included - pricing is off, the whole platform is free */}
+      {/* New Year Pricing Preview - Free through Dec, Free vs Pro from 1 Jan 2027 */}
       <section id="features" className="scroll-mt-20">
         <Reveal>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="font-display text-2xl font-semibold tracking-tight">Free while we&rsquo;re in early access. Everything included.</h2>
-              <p className="mt-1 text-sm text-muted">No plans, no card, no trading fees from us. Your exchange fees apply as usual.</p>
+              <h2 className="font-display text-2xl font-semibold tracking-tight">
+                Free through December. Simple Free &amp; Pro tiers on 1 Jan 2027.
+              </h2>
+              <p className="mt-1 text-sm text-muted">
+                No per-trade fees, no surprise markups. Early-access accounts
+                get 1 year of Founding Pro free.
+              </p>
             </div>
-            <span className="rounded-sm bg-gain/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-gain">₹0 / mo</span>
+            <span className="rounded-sm bg-gain/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-gain">
+              Dec 2026 · Free Preview
+            </span>
           </div>
         </Reveal>
         <Reveal stagger>
@@ -398,6 +406,79 @@ export default function Home() {
             ))}
           </div>
         </Reveal>
+      </section>
+
+      <section id="pricing" className="scroll-mt-20">
+        <Reveal>
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="eyebrow">Pricing starting 1 January 2027</p>
+              <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
+                Start in Practice Mode free. Upgrade when you trade real money.
+              </h2>
+            </div>
+            <span className="rounded-sm bg-accent/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-accent">
+              Early access · 1 yr Pro free
+            </span>
+          </div>
+        </Reveal>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="card p-6">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="font-display text-xl font-semibold text-fg">
+                Free
+              </h3>
+              <span className="font-mono text-lg font-semibold text-fg">
+                ₹0 <span className="text-xs font-normal text-muted">/ forever</span>
+              </span>
+            </div>
+            <p className="mt-2 text-sm text-muted">
+              Learn automated trend-following on real prices with virtual funds.
+            </p>
+            <ul className="mt-4 space-y-2 text-sm text-dim">
+              <li>• Practice Mode (paper trading with real exchange feeds)</li>
+              <li>• 2 starter templates (Bollinger Breakout &amp; Donchian Trend)</li>
+              <li>• 1 active strategy at a time</li>
+              <li>• Full PnL dashboard, charts &amp; trade history CSV export</li>
+            </ul>
+          </div>
+
+          <div className="card border-accent/40 p-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="font-display text-xl font-semibold text-fg">
+                  Pro
+                </h3>
+                <span className="rounded-sm bg-accent/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">
+                  ₹125/mo annual
+                </span>
+              </div>
+              <span className="font-mono text-lg font-semibold text-accent">
+                ₹199 <span className="text-xs font-normal text-muted">/ mo</span>
+              </span>
+            </div>
+            <p className="mt-2 text-sm text-muted">
+              Or save with prepaid passes: ₹999 for 6 months · ₹1,499 for 1 year.
+            </p>
+            <ul className="mt-4 space-y-2 text-sm text-fg">
+              <li>• Real Money execution on CoinDCX &amp; Binance</li>
+              <li>• All 8 battle-tested strategy templates</li>
+              <li>• Custom Strategy Builder with multi-window backtests</li>
+              <li>• Unlimited active strategies across all markets</li>
+            </ul>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <Link
+                href="/billing"
+                className="inline-flex rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi"
+              >
+                View Pro plans
+              </Link>
+              <span className="text-xs text-muted">
+                Free for everyone until 31 Dec 2026
+              </span>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Which strategy fits you? Five questions, one honest starting point. */}

@@ -140,3 +140,51 @@ describe("admin email service validation & HTML escaping", () => {
     );
   });
 });
+
+describe("New Year pricing & soft-preview rollout", async () => {
+  const {
+    PRO_PLANS,
+    PRO_LAUNCH_AT_ISO,
+    FREE_MAX_ACTIVE,
+    isPricingEnforced,
+    isFreeStarterTemplate,
+    isProTier,
+  } = await import("@/lib/pricing");
+
+  it("keeps December soft-preview unlocked before 1 Jan 2027 IST and enforces afterwards", () => {
+    const prevOverride = process.env.BILLING_ENFORCE;
+    delete process.env.BILLING_ENFORCE;
+    try {
+      const dec31 = Date.parse("2026-12-31T23:59:59+05:30");
+      const jan1 = Date.parse(PRO_LAUNCH_AT_ISO);
+      expect(isPricingEnforced(dec31)).toBe(false);
+      expect(isPricingEnforced(jan1)).toBe(true);
+
+      process.env.BILLING_ENFORCE = "true";
+      expect(isPricingEnforced(dec31)).toBe(true);
+      process.env.BILLING_ENFORCE = "false";
+      expect(isPricingEnforced(jan1)).toBe(false);
+    } finally {
+      if (prevOverride === undefined) delete process.env.BILLING_ENFORCE;
+      else process.env.BILLING_ENFORCE = prevOverride;
+    }
+  });
+
+  it("configures hybrid Pro plans and Free tier limits accurately", () => {
+    expect(PRO_PLANS.pro_monthly.priceInr).toBe(199);
+    expect(PRO_PLANS.pro_monthly.billingType).toBe("subscription");
+    expect(PRO_PLANS.pro_6m.priceInr).toBe(999);
+    expect(PRO_PLANS.pro_6m.billingType).toBe("order");
+    expect(PRO_PLANS.pro_yearly.priceInr).toBe(1499);
+    expect(PRO_PLANS.pro_yearly.billingType).toBe("order");
+
+    expect(FREE_MAX_ACTIVE).toBe(1);
+    expect(isFreeStarterTemplate("bb_breakout")).toBe(true);
+    expect(isFreeStarterTemplate("donchian_trend")).toBe(true);
+    expect(isFreeStarterTemplate("macd_trend")).toBe(false);
+    expect(isFreeStarterTemplate("custom")).toBe(false);
+
+    expect(isProTier("free")).toBe(false);
+    expect(isProTier("pro")).toBe(true);
+  });
+});

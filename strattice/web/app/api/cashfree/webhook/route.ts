@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextResponse, after } from "next/server";
 import { cancelSubscription, verifyWebhook } from "@/lib/cashfree";
 import { resolveTier } from "@/lib/entitlements";
+import { PRO_PLANS, isProPlanId } from "@/lib/pricing";
 import * as q from "@/lib/queries";
 import { sendBillingEmail } from "@/lib/email";
 
@@ -11,7 +12,10 @@ export const dynamic = "force-dynamic";
 const MONTH = 30 * 24 * 60 * 60;
 
 function parseEventTimeSec(body: any, headerTs: string): number {
-  const rawTime = body?.event_time ?? body?.data?.payment_details?.payment_time;
+  const rawTime =
+    body?.event_time ??
+    body?.data?.payment?.payment_time ??
+    body?.data?.payment_details?.payment_time;
   if (typeof rawTime === "string" && rawTime) {
     const ms = Date.parse(rawTime);
     if (Number.isFinite(ms)) return Math.floor(ms / 1000);
@@ -23,7 +27,11 @@ function parseEventTimeSec(body: any, headerTs: string): number {
   return Math.floor(Date.now() / 1000);
 }
 
-function parseNextPeriodEnd(body: any, existingEnd: number | null | undefined, nowSec: number): number {
+function parseNextPeriodEnd(
+  body: any,
+  existingEnd: number | null | undefined,
+  nowSec: number,
+): number {
   const nextRaw =
     body?.data?.subscription_details?.next_schedule_date ??
     body?.data?.subscription_details?.current_period_end;
@@ -52,6 +60,90 @@ export async function POST(req: Request) {
   }
 
   const type: string = String(body.type ?? body.event ?? "UNKNOWN");
+  const T = type.toUpperCase();
+
+  // ---- Branch 1: One-time prepaid Cashfree PG Orders (pro_6m / pro_yearly) ----
+  const orderDetails = body?.data?.order;
+  if (orderDetails?.order_id && !body?.data?.subscription_details) {
+    const orderId = String(orderDetails.order_id);
+    const payObj = body?.data?.payment ?? {};
+    const taggedUserId: string | null =
+      typeof orderDetails?.order_tags?.user_id === "string"
+        ? orderDetails.order_tags.user_id
+        : null;
+    const checkout = await q.getCheckoutByCashfreeSub(orderId);
+    const userId = checkout?.user_id ?? taggedUserId;
+    if (!userId) {
+      return NextResponse.json({ error: "unknown order" }, { status: 404 });
+    }
+
+    const immutableRef =
+      payObj?.cf_payment_id ??
+      body?.event_time ??
+      createHash("sha256").update(raw).digest("hex").slice(0, 24);
+    const eventId = `ORDER:${type}:${orderId}:${String(immutableRef)}`;
+    const shouldProcess = await q.beginBillingEvent(eventId, userId, type, raw);
+    if (!shouldProcess) {
+      return NextResponse.json({ ok: true, duplicate: true });
+    }
+
+    const eventTs = parseEventTimeSec(body, ts);
+    if (T === "PAYMENT_SUCCESS_WEBHOOK") {
+      const planIdRaw =
+        checkout?.tier ?? String(orderDetails?.order_tags?.plan_id ?? "");
+      const plan = isProPlanId(planIdRaw) ? PRO_PLANS[planIdRaw] : null;
+      const payStatus = String(payObj?.payment_status ?? "").toUpperCase();
+      const payCurrency = String(payObj?.payment_currency ?? "INR").toUpperCase();
+      const payAmount = Number(payObj?.payment_amount ?? 0);
+
+      if (
+        !plan ||
+        payStatus !== "SUCCESS" ||
+        payCurrency !== "INR" ||
+        payAmount < plan.priceInr
+      ) {
+        await q.markBillingEventProcessed(eventId);
+        return NextResponse.json({
+          ok: true,
+          ignored: "invalid or underpaid order",
+        });
+      }
+
+      const [contact, sub] = await Promise.all([
+        q.getUserContact(userId),
+        q.getSubscription(userId),
+      ]);
+      const prevSubId = sub?.cashfree_sub_id;
+      await q.activatePrepaidPassFromWebhook({
+        userId,
+        orderId,
+        durationDays: plan.durationDays,
+        eventTs,
+      });
+      if (prevSubId) {
+        after(async () => {
+          await cancelSubscription(prevSubId).catch((e) =>
+            console.error(
+              "[billing] failed to cancel replaced recurring sub:",
+              (e as Error).message,
+            ),
+          );
+        });
+      }
+      if (contact?.email) {
+        after(() =>
+          sendBillingEmail(contact.email, "active", `Pro (${plan.label})`),
+        );
+      }
+    } else if (T.includes("FAIL")) {
+      await q.markCheckoutStatus(orderId, "failed");
+    }
+
+    await q.markBillingEventProcessed(eventId);
+    return NextResponse.json({ ok: true });
+  }
+
+  // ---- Branch 2: Cashfree Subscriptions (Monthly Pro AutoPay) ----
   const subDetails = body?.data?.subscription_details ?? {};
   const payDetails = body?.data?.payment_details ?? {};
   const subId: string | undefined =
@@ -110,11 +202,17 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, ignored: "stale event" });
   }
 
-  const T = type.toUpperCase();
-  if (T === "SUBSCRIPTION_PAYMENT_SUCCESS" || (T.includes("PAYMENT") && T.includes("SUCCESS"))) {
+  if (
+    T === "SUBSCRIPTION_PAYMENT_SUCCESS" ||
+    (T.includes("PAYMENT") && T.includes("SUCCESS"))
+  ) {
     const payType = String(payDetails?.payment_type ?? "").toUpperCase();
-    const payStatus = String(payDetails?.payment_status ?? "SUCCESS").toUpperCase();
-    const payCurrency = String(payDetails?.payment_currency ?? "INR").toUpperCase();
+    const payStatus = String(
+      payDetails?.payment_status ?? "SUCCESS",
+    ).toUpperCase();
+    const payCurrency = String(
+      payDetails?.payment_currency ?? "INR",
+    ).toUpperCase();
     const payAmount = Number(payDetails?.payment_amount ?? 0);
     const tierSpec = resolveTier(targetTierName);
 
@@ -130,7 +228,10 @@ export async function POST(req: Request) {
       payAmount < tierSpec.priceInr
     ) {
       await q.markBillingEventProcessed(eventId);
-      return NextResponse.json({ ok: true, ignored: "insufficient or invalid payment" });
+      return NextResponse.json({
+        ok: true,
+        ignored: "insufficient or invalid payment",
+      });
     }
 
     const prevSubId = sub?.cashfree_sub_id;
@@ -145,7 +246,10 @@ export async function POST(req: Request) {
     if (prevSubId && prevSubId !== subId) {
       after(async () => {
         await cancelSubscription(prevSubId).catch((e) =>
-          console.error("[billing] failed to cancel replaced sub:", (e as Error).message),
+          console.error(
+            "[billing] failed to cancel replaced sub:",
+            (e as Error).message,
+          ),
         );
       });
     }

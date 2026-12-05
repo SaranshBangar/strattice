@@ -1,6 +1,5 @@
 "use client";
-// Shown only to users with a legacy paid subscription now that pricing is off,
-// so nobody keeps getting charged for entitlements everyone has for free.
+// Shown when a user has an active/pending/past-due recurring Cashfree subscription.
 import { useTransition } from "react";
 import { cancelSubscriptionAction } from "@/app/actions";
 import { useToast } from "@/components/Toast";
@@ -17,7 +16,7 @@ export function CancelSubscription() {
       onClick={() => {
         if (
           !confirm(
-            "Cancel your subscription? Everything stays unlocked - the platform is free.",
+            "Cancel your recurring Pro subscription? Your Pro access stays active until the end of the current period.",
           )
         )
           return;
@@ -25,7 +24,7 @@ export function CancelSubscription() {
           try {
             await cancelSubscriptionAction();
             toast(
-              "Subscription cancelled. Everything stays unlocked.",
+              "Subscription cancelled. Pro access remains active until period end.",
               "success",
             );
           } catch (e: any) {

@@ -13,6 +13,7 @@ import { QuickStartButton } from "@/components/QuickStartButton";
 import { TourButton } from "@/components/TourButton";
 import { GUARDRAILS } from "@/lib/risk";
 import { EXCHANGE_META } from "@/lib/exchanges";
+import { isPricingEnforced, isProTier } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -41,12 +42,15 @@ export default async function AccountPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
 
-  const [creds, bot, strategies] = await Promise.all([
+  const [creds, bot, strategies, tier] = await Promise.all([
     q.credentialsLinked(user.id),
     q.getBotState(user.id),
     q.listStrategies(user.id),
+    q.effectiveTier(user.id),
   ]);
   const enabledStrategies = strategies.filter((s) => s.enabled).length;
+  const pro = isProTier(tier.name);
+  const enforced = isPricingEnforced();
 
   return (
     <div className="space-y-6">
@@ -142,6 +146,8 @@ export default async function AccountPage() {
             linked={creds.linked}
             enabledStrategies={enabledStrategies}
             exchangeLabel={EXCHANGE_META[creds.exchange].label}
+            isPro={pro}
+            pricingEnforced={enforced}
           />
         </div>
 

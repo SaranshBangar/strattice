@@ -57,7 +57,7 @@ TIERS: dict[str, Tier] = {
     "free":    Tier("free",    0, 100, None, _ALL, True, "full"),
     "starter": Tier("starter", 0, 100, None, _ALL, True, "full"),
     "plus":    Tier("plus",    0, 100, None, _ALL, True, "full"),
-    "pro":     Tier("pro",     0, 100, None, _ALL, True, "full"),
+    "pro":     Tier("pro",     199, 100, None, _ALL, True, "full"),
     "max":     Tier("max",     0, 100, None, _ALL, True, "full"),
 }
 

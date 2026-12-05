@@ -10,12 +10,16 @@ export function BotControls({
   linked = true,
   enabledStrategies = 0,
   exchangeLabel = "exchange",
+  isPro = true,
+  pricingEnforced = false,
 }: {
   initial: { active: boolean; live: boolean };
   linked?: boolean;
   enabledStrategies?: number;
   /** Display name of the linked exchange (CoinDCX / Binance). */
   exchangeLabel?: string;
+  isPro?: boolean;
+  pricingEnforced?: boolean;
 }) {
   const [active, setActive] = useState(initial.active);
   const [live, setLive] = useState(initial.live);
@@ -136,10 +140,39 @@ export function BotControls({
                   ? "Placing real orders on your exchange account."
                   : "Using virtual money: no real orders are placed."}
               </div>
+              {!live && !isPro && (
+                <div className="mt-1 text-xs text-muted">
+                  {pricingEnforced ? (
+                    <Link
+                      href="/billing"
+                      className="font-medium text-accent underline-offset-2 hover:underline"
+                    >
+                      Pro required for Real Money trading · Upgrade →
+                    </Link>
+                  ) : (
+                    <span>
+                      Free through December · Real Money trading requires Pro
+                      from 1 Jan 2027 (
+                      <Link
+                        href="/billing"
+                        className="text-accent underline-offset-2 hover:underline"
+                      >
+                        plans
+                      </Link>
+                      ).
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
             <Toggle
               checked={live}
-              disabled={pending || !linked || (!live && confirming)}
+              disabled={
+                pending ||
+                !linked ||
+                (!live && confirming) ||
+                (!live && pricingEnforced && !isPro)
+              }
               onClick={() => {
                 if (live) {
                   update({ live: false });
