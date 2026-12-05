@@ -47,11 +47,8 @@ const EXCHANGE_OPTS = [
 
 const TIER_OPTS = [
   { value: "", label: "All plans" },
-  { value: "free", label: "free" },
-  { value: "starter", label: "starter" },
-  { value: "plus", label: "plus" },
-  { value: "pro", label: "pro" },
-  { value: "max", label: "max" },
+  { value: "free", label: "Free" },
+  { value: "pro", label: "Pro" },
 ];
 
 const PROVIDER_LABELS: Record<EmailProvider, string> = {
@@ -93,9 +90,7 @@ export function AdminEmailService({
   // Audience filters
   const [segment, setSegment] = useState<AdminEmailSegment>("");
   const [exchange, setExchange] = useState<"" | "coindcx" | "binance">("");
-  const [tier, setTier] = useState<
-    "" | "free" | "starter" | "plus" | "pro" | "max"
-  >("");
+  const [tier, setTier] = useState<"" | "free" | "pro">("");
   const [query, setQuery] = useState("");
   const [excludedUsers, setExcludedUsers] = useState<
     { id: string; label: string }[]
