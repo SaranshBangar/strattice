@@ -556,7 +556,17 @@ export async function adminSetTierAction(userId: string, tier: string) {
   ) {
     throw new Error("invalid user");
   }
-  if (!Object.hasOwn(TIERS, tier)) throw new Error("invalid tier");
+  const compPlanMap: Record<string, { dbTier: string; days: number }> = {
+    free: { dbTier: "free", days: 0 },
+    pro: { dbTier: "pro", days: 30 },
+    pro_6m: { dbTier: "pro", days: 180 },
+    pro_yearly: { dbTier: "pro", days: 365 },
+  };
+  let target = compPlanMap[tier];
+  if (!target && Object.hasOwn(TIERS, tier)) {
+    target = { dbTier: tier, days: tier === "free" ? 0 : 30 };
+  }
+  if (!target) throw new Error("invalid tier");
   const cleanId = userId.trim();
   const existing = await q.getSubscription(cleanId);
   if (
@@ -565,7 +575,7 @@ export async function adminSetTierAction(userId: string, tier: string) {
   ) {
     await cancelSubscription(existing.cashfree_sub_id);
   }
-  await q.adminSetTier(cleanId, tier);
+  await q.adminSetTier(cleanId, target.dbTier, target.days);
   revalidatePath("/admin");
 }
 

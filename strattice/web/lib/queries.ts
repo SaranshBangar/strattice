@@ -986,14 +986,19 @@ export async function adminStats(): Promise<AdminStats> {
   };
 }
 
-/** Manually grant/downgrade a plan. Paid tiers get a 30-day comp window; 'free' clears it.
+/** Manually grant/downgrade a plan. Paid tiers get a comp window (default 30 days); 'free' clears it.
  *  Clears cashfree_sub_id when overriding so webhooks from an old mandate can't silently
  *  override or renew an admin-comped tier (callers cancel any Cashfree mandate first). */
-export async function adminSetTier(userId: string, tier: string) {
+export async function adminSetTier(
+  userId: string,
+  tier: string,
+  durationDays = 30,
+) {
   const free = tier === "free";
+  const safeDays = Math.max(1, Math.min(3650, Math.trunc(durationDays || 30)));
   const periodEnd = free
     ? null
-    : Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
+    : Math.floor(Date.now() / 1000) + safeDays * 24 * 3600;
   await d1Query(
     `insert into subscriptions(user_id, tier, status, cashfree_sub_id, period_end, updated_at)
      values (?,?, 'active', null, ?, datetime('now'))
@@ -1492,7 +1497,11 @@ export async function queryAdminEmailRecipients(
     params.push(filter.exchange);
   }
 
-  if (filter.tier) {
+  if (filter.tier === "free") {
+    conds.push("lower(coalesce(s.tier, 'free')) = 'free'");
+  } else if (filter.tier === "pro") {
+    conds.push("lower(coalesce(s.tier, 'free')) != 'free'");
+  } else if (filter.tier) {
     conds.push("coalesce(s.tier, 'free') = ?");
     params.push(filter.tier);
   }

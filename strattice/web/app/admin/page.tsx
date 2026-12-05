@@ -180,8 +180,9 @@ export default async function AdminPage({
       </section>
 
       <p className="font-mono text-[11px] text-faint">
-        Plan changes grant a 30-day comp window and take effect on the user's
-        next dashboard load. Bot stops apply within one supervisor poll.
+        Plan changes grant a 30-day, 6-month, or 1-year Pro window and take
+        effect on the user&rsquo;s next dashboard load. Bot stops apply within
+        one supervisor poll.
       </p>
     </div>
   );

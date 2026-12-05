@@ -2,6 +2,7 @@
 // One editable row in the admin user table. Tier changes and the bot kill-switch
 // call server actions that re-verify admin server-side.
 import { Fragment, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Select } from "@/components/Select";
 import {
   adminDisableBotAction,
@@ -13,10 +14,12 @@ import { STRATTICE_EMAIL_TEMPLATES } from "@/lib/email-admin";
 import { useToast } from "@/components/Toast";
 import type { AdminUser } from "@/lib/queries";
 
-const TIER_OPTS = ["free", "starter", "plus", "pro", "max"].map((t) => ({
-  value: t,
-  label: t,
-}));
+const TIER_OPTS = [
+  { value: "free", label: "Free" },
+  { value: "pro", label: "Pro" },
+  { value: "pro_6m", label: "Pro · 6m" },
+  { value: "pro_yearly", label: "Pro · 1 yr" },
+];
 
 function joined(v: number | null): string {
   if (!v) return "-";
@@ -40,8 +43,9 @@ export function AdminUserRow({
   u: AdminUser;
   serverNow: number;
 }) {
+  const router = useRouter();
   const [pending, start] = useTransition();
-  const [tier, setTier] = useState(u.tier);
+  const [tier, setTier] = useState(u.tier === "free" ? "free" : "pro");
   const [suppressed, setSuppressed] = useState(!!u.email_suppressed);
   const [emailOpen, setEmailOpen] = useState(false);
   const [tplId, setTplId] = useState(STRATTICE_EMAIL_TEMPLATES[1].id);
@@ -55,12 +59,15 @@ export function AdminUserRow({
 
   function apply(next: string) {
     const prev = tier;
+    const normalized = next === "free" ? "free" : "pro";
+    const label = TIER_OPTS.find((o) => o.value === next)?.label ?? next;
     setErr(null);
-    setTier(next);
+    setTier(normalized);
     start(async () => {
       try {
         await adminSetTierAction(u.id, next);
-        toast(`${u.email} set to ${next}`, "success");
+        toast(`${u.email} set to ${label}`, "success");
+        router.refresh();
       } catch (e: any) {
         setErr(e?.message ?? "failed");
         setTier(prev);
@@ -216,10 +223,10 @@ export function AdminUserRow({
             <Select
               size="sm"
               ariaLabel={`Plan for ${u.email}`}
-              value={tier}
+              value={tier === "free" ? "free" : "pro"}
               onChange={apply}
               options={TIER_OPTS}
-              className="w-24"
+              className="w-28"
             />
             {paid && (
               <span className="whitespace-nowrap font-mono text-[10px] text-faint">
