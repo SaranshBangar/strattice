@@ -6,6 +6,7 @@ export async function usdRate(code: string): Promise<number | null> {
   try {
     const r = await fetch("https://open.er-api.com/v6/latest/USD", {
       next: { revalidate: 43200 },
+      signal: AbortSignal.timeout(4_000),
     });
     if (!r.ok) return null;
     const j = await r.json();

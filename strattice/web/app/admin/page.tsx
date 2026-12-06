@@ -218,7 +218,13 @@ export default async function AdminPage({
         <StatCard
           label="Trades"
           value={stats.trades.toLocaleString("en-IN")}
-          sub={tierLine}
+          sub={
+            stats.trades === 0
+              ? "no trades yet"
+              : tierLine !== "none"
+                ? tierLine
+                : "all users combined"
+          }
         />
       </div>
 
@@ -226,7 +232,12 @@ export default async function AdminPage({
         emailConfigured={emailOverview.configured}
         activeCouponsCount={couponDashboard.kpis.activeCoupons}
         overviewContent={overviewContent}
-        couponsContent={<AdminCouponService initialData={couponDashboard} />}
+        couponsContent={
+          <AdminCouponService
+            initialData={couponDashboard}
+            serverNow={serverNow}
+          />
+        }
         emailContent={
           <AdminEmailService
             adminEmail={user.email}

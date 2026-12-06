@@ -28,12 +28,12 @@ export default async function BillingPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
 
-  const [cookieStore, tier, sub, referralSummary] = await Promise.all([
+  const [cookieStore, sub, referralSummary] = await Promise.all([
     cookies(),
-    q.effectiveTier(user.id),
     q.getSubscription(user.id),
     getUserReferralSummary(user.id).catch(() => null),
   ]);
+  const tier = q.resolveEffectiveTier(sub);
   const pro = isProTier(tier.name);
   const enforced = isPricingEnforced();
   const checkoutEnabled = isCheckoutEnabled();
@@ -73,6 +73,7 @@ export default async function BillingPage() {
           day: "numeric",
           month: "short",
           year: "numeric",
+          timeZone: "Asia/Kolkata",
         })
       : null;
 

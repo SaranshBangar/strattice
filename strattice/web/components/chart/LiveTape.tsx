@@ -10,7 +10,7 @@
 // cadence. A clipPath on an OUTER (untransformed) group hides whatever has
 // scrolled out. The y-domain comes from useStickyDomain, so the vertical scale
 // re-snaps rarely and glides when it does.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { bandPath, linePath, sma, ema } from "@/lib/chart-math";
 import { C, ChartFrame, LegendKey, PlotLabel, RefLine } from "./primitives";
 import { useStickyDomain } from "./useStickyDomain";
@@ -73,7 +73,7 @@ export function LiveTape({
   const H = 300;
   const N = 4;
   const reduce = usePrefersReducedMotion();
-  const clipId = useRef(`tape${Math.random().toString(36).slice(2, 8)}`).current;
+  const clipId = useId().replace(/:/g, "");
 
   // Epoch = timestamp of the buffer's first point. When the parent prunes the
   // buffer the epoch shifts and every x coordinate + the transform change by
@@ -149,7 +149,12 @@ export function LiveTape({
       : Array.from({ length: N + 1 }, (_, j) =>
           new Date(tLast - ((N - j) * windowMs) / N).toLocaleTimeString(
             "en-IN",
-            { hour: "2-digit", minute: "2-digit", second: "2-digit" },
+            {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+              timeZone: "Asia/Kolkata",
+            },
           ),
         );
 

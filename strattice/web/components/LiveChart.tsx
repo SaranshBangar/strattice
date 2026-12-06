@@ -134,7 +134,10 @@ export function LiveChart() {
           )}
           <h3 className="flex items-center gap-2 font-display text-sm font-semibold tracking-tight text-dim">
             <CoinLogo market={symbol} size={16} />
-            {symbol.replace("USDT", "/USDT")}
+            {symbol.replace("USDT", "")}
+            <span className="font-mono text-[10px] font-normal uppercase text-faint">
+              {fx.ready ? fx.code : "USD"}
+            </span>
           </h3>
           {n > 1 && (
             <>

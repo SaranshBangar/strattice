@@ -238,11 +238,6 @@ html[data-learning-mode="off"] .term {
   cursor: inherit;
   pointer-events: none;
 }
-html[data-learning-mode="off"] .tip-term:hover > .tip,
-html[data-learning-mode="off"] .tip-term:focus-within > .tip {
-  opacity: 0;
-  visibility: hidden;
-}
 .tip-wrap {
   position: relative;
   display: inline-flex;

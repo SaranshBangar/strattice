@@ -47,18 +47,25 @@ export async function getSubscription(userId: string): Promise<SubRow | null> {
   }
 }
 
-/** Entitled while period hasn't ended and the sub isn't expired. Both 'cancelled' and
- *  'past_due' keep access until period_end (grace). No row -> free. */
-export async function effectiveTier(userId: string): Promise<Tier> {
-  const row = await getSubscription(userId);
+/** Pure helper so callers with a fetched subscription row don't re-query D1. */
+export function resolveEffectiveTier(
+  row: SubRow | null,
+  nowSec = Date.now() / 1000,
+): Tier {
   if (!row) return resolveTier("free");
-  const live = row.period_end != null && row.period_end > Date.now() / 1000;
+  const live = row.period_end != null && row.period_end > nowSec;
   const ok =
     live &&
     (row.status === "active" ||
       row.status === "cancelled" ||
       row.status === "past_due");
   return resolveTier(ok ? row.tier : "free");
+}
+
+/** Entitled while period hasn't ended and the sub isn't expired. Both 'cancelled' and
+ *  'past_due' keep access until period_end (grace). No row -> free. */
+export async function effectiveTier(userId: string): Promise<Tier> {
+  return resolveEffectiveTier(await getSubscription(userId));
 }
 
 const CHECKOUTS_DDL = `create table if not exists subscription_checkouts (
@@ -337,6 +344,50 @@ async function withPrefsTable<T>(fn: () => Promise<T>): Promise<T> {
     }
   }
   return fn();
+}
+
+export interface UserPrefs {
+  emailEnabled: boolean;
+  telegramEnabled: boolean;
+  telegramChatId: string | null;
+  currency: string;
+  statWindow: string;
+  allowShorting: boolean;
+}
+
+/** Read all user preferences in a single D1 round-trip. */
+export async function getUserPrefs(userId: string): Promise<UserPrefs> {
+  const row = await withPrefsTable(() =>
+    d1First<{
+      email_enabled: number;
+      telegram_enabled: number;
+      telegram_chat_id: string | null;
+      currency: string | null;
+      stat_window: string | null;
+      allow_shorting: number | null;
+    }>(
+      "select email_enabled, telegram_enabled, telegram_chat_id, currency, stat_window, allow_shorting from notification_prefs where user_id = ?",
+      [userId],
+    ),
+  );
+  if (!row) {
+    return {
+      emailEnabled: true,
+      telegramEnabled: false,
+      telegramChatId: null,
+      currency: "INR",
+      statWindow: "1d",
+      allowShorting: false,
+    };
+  }
+  return {
+    emailEnabled: !!row.email_enabled,
+    telegramEnabled: !!row.telegram_enabled,
+    telegramChatId: row.telegram_chat_id ?? null,
+    currency: row.currency ?? "INR",
+    statWindow: row.stat_window ?? "1d",
+    allowShorting: !!row.allow_shorting,
+  };
 }
 
 /** A user's notification settings. No row => email on, telegram off (existing users keep emails). */

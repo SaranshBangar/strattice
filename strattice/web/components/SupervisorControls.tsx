@@ -4,7 +4,7 @@
 // regime and it acts on the next poll; "Stop" pauses (stops every engine but keeps the loop
 // polling) rather than killing the OS process, so "Start" can resume it. Every action
 // re-verifies admin server-side.
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import {
   adminStartSupervisorAction,
   adminStopSupervisorAction,
@@ -35,6 +35,9 @@ export function SupervisorControls({
   serverNow: number;
 }) {
   const [pending, start] = useTransition();
+  const [confirmAction, setConfirmAction] = useState<"stop" | "restart" | null>(
+    null,
+  );
   const toast = useToast();
 
   const online =
@@ -118,48 +121,93 @@ export function SupervisorControls({
           <button
             type="button"
             disabled={pending || (online && !paused)}
-            onClick={() =>
+            onClick={() => {
+              setConfirmAction(null);
               run(
                 adminStartSupervisorAction,
                 "Supervisor resume requested",
                 "Couldn't start supervisor",
-              )
-            }
+              );
+            }}
             title="Resume normal reconciliation"
             className="rounded-md bg-white/5 px-3 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-gain/10 hover:text-gain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gain disabled:cursor-not-allowed disabled:opacity-40"
           >
             Start
           </button>
-          <button
-            type="button"
-            disabled={pending || paused}
-            onClick={() =>
-              run(
-                adminStopSupervisorAction,
-                "Supervisor pause requested",
-                "Couldn't stop supervisor",
-              )
-            }
-            title="Stop every engine (the supervisor keeps polling so you can resume)"
-            className="rounded-md bg-white/5 px-3 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-loss/10 hover:text-loss focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Stop
-          </button>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() =>
-              run(
-                adminRestartSupervisorAction,
-                "Supervisor restart requested",
-                "Couldn't restart supervisor",
-              )
-            }
-            title="Recycle every engine on the next poll"
-            className="rounded-md bg-white/5 px-3 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-accent/10 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Restart
-          </button>
+          {confirmAction === "stop" ? (
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-loss/40 bg-loss/10 px-2 py-1">
+              <button
+                type="button"
+                disabled={pending || paused}
+                onClick={() => {
+                  setConfirmAction(null);
+                  run(
+                    adminStopSupervisorAction,
+                    "Supervisor pause requested",
+                    "Couldn't stop supervisor",
+                  );
+                }}
+                className="text-xs font-semibold text-loss hover:underline disabled:opacity-40"
+              >
+                Confirm stop
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => setConfirmAction(null)}
+                className="text-xs text-muted hover:text-fg"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={pending || paused}
+              onClick={() => setConfirmAction("stop")}
+              title="Stop every engine (the supervisor keeps polling so you can resume)"
+              className="rounded-md bg-white/5 px-3 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-loss/10 hover:text-loss focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Stop
+            </button>
+          )}
+          {confirmAction === "restart" ? (
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 py-1">
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  setConfirmAction(null);
+                  run(
+                    adminRestartSupervisorAction,
+                    "Supervisor restart requested",
+                    "Couldn't restart supervisor",
+                  );
+                }}
+                className="text-xs font-semibold text-accent hover:underline disabled:opacity-40"
+              >
+                Confirm restart
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => setConfirmAction(null)}
+                className="text-xs text-muted hover:text-fg"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setConfirmAction("restart")}
+              title="Recycle every engine on the next poll"
+              className="rounded-md bg-white/5 px-3 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-accent/10 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Restart
+            </button>
+          )}
         </div>
       </div>
 

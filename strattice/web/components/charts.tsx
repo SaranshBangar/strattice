@@ -484,7 +484,7 @@ export function DrawdownCurve({
   const H = 300;
   const N = 4;
   const maxDD = Math.max(...points, 0.1); // never a zero-height domain
-  const hi = maxDD * 1.08; // headroom below the deepest trough
+  const hi = maxDD <= 100 ? Math.min(100, maxDD * 1.08) : maxDD * 1.08; // clamp <= 100% when drawdown is within 100%
   const y = (v: number) => (v / hi) * H;
   const x = (i: number) => (xs ? xs[i] : i / (points.length - 1)) * W;
   const path = points

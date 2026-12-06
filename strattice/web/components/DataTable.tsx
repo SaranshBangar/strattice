@@ -14,6 +14,8 @@ export type DataTableProps = {
   empty?: string;
   /** Per-column default alignment, by header index. */
   align?: ("left" | "right")[];
+  /** Tighter cell padding for wide breakdown tables in 2-col layouts. */
+  compact?: boolean;
 };
 
 const toneClass: Record<CellTone, string> = {
@@ -25,7 +27,15 @@ const toneClass: Record<CellTone, string> = {
   fg: "text-fg",
 };
 
-export function DataTable({ title, head, rows, empty, align }: DataTableProps) {
+export function DataTable({
+  title,
+  head,
+  rows,
+  empty,
+  align,
+  compact = false,
+}: DataTableProps) {
+  const cellPad = compact ? "px-2.5 py-2" : "px-4 py-2.5";
   return (
     <section className="card min-w-0 overflow-hidden">
       {title && (
@@ -49,7 +59,8 @@ export function DataTable({ title, head, rows, empty, align }: DataTableProps) {
                   <th
                     key={h}
                     className={[
-                      "whitespace-nowrap px-4 py-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-faint",
+                      "whitespace-nowrap font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-faint",
+                      cellPad,
                       align?.[j] === "right" ? "text-right" : "text-left",
                     ].join(" ")}
                   >
@@ -72,7 +83,8 @@ export function DataTable({ title, head, rows, empty, align }: DataTableProps) {
                       <td
                         key={j}
                         className={[
-                          "whitespace-nowrap px-4 py-2.5 font-mono tnum",
+                          "whitespace-nowrap font-mono tnum",
+                          cellPad,
                           j === 0 ? "font-medium" : "",
                           cellAlign === "right" ? "text-right" : "text-left",
                           toneClass[tone],

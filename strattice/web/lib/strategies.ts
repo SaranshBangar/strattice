@@ -27,7 +27,7 @@ export const STRATEGY_META: Record<Template, StrategyMeta> = {
     backtestNetPct: 599.4,
     kind: "TREND",
     blurb:
-      "Buys a close above the upper Bollinger band and rides it until price falls back to the middle - the most robust engine in the v9 study.",
+      "Buys a close above the upper Bollinger band and rides it until price falls back to the middle.",
     entry:
       "The close breaks above the upper Bollinger band (20-day SMA + 2 standard deviations): price has moved further than its own recent noise explains.",
     exit: "Its own signal: a close back under the 20-day middle band. Plus a 10% disaster stop. No trail - the middle band already trails the move.",
@@ -82,7 +82,7 @@ export const STRATEGY_META: Record<Template, StrategyMeta> = {
     backtestNetPct: 271.4,
     kind: "TREND",
     blurb:
-      "Buys fresh MACD crossovers inside an uptrend - a steady continuation rider, mid-pack in the v9 deep re-test.",
+      "Retired: Buys fresh MACD crossovers inside an uptrend to catch continuation moves.",
     entry:
       "The MACD line (EMA12 − EMA26) crosses above its 9-day signal line within the last 3 days, with MACD above zero, the histogram expanding, and price above its 50-day regime SMA.",
     exit: "ATR chandelier trail (3.5×ATR(14) off the peak) plus a 7% hard stop. No take-profit.",
@@ -101,7 +101,7 @@ export const STRATEGY_META: Record<Template, StrategyMeta> = {
     backtestNetPct: 60.0,
     kind: "TREND",
     blurb:
-      "The oldest edge in trend-following: long above the 100-day line, flat below it.",
+      "Retired: The oldest edge in trend-following: long above the 100-day line, flat below it.",
     entry:
       "The close is ≥ 2% above the 100-day SMA and the line itself is rising. The 2% hysteresis band stops chop around the line from churning entries.",
     exit: "Its own signal: the close dropping ≥ 2% below the 100-day line. Plus a 10% disaster stop. No trail - trails would cut the multi-month holds this edge depends on.",
@@ -390,6 +390,14 @@ export const DCA_META: StrategyMeta = {
   ],
 };
 
+/** Strip trailing `_<idx>` or `_<uuid12>` suffix added by worker/config_gen.py. */
+export function templateFromEngineName(name: string): string {
+  if (name in STRATEGY_META) return name;
+  const stripped = name.replace(/_(?:[a-f0-9]{12}|\d+)$/i, "");
+  return stripped in STRATEGY_META ? stripped : name;
+}
+
 export function strategyLabel(template: string): string {
-  return STRATEGY_META[template as Template]?.label ?? template;
+  const key = templateFromEngineName(template);
+  return STRATEGY_META[key as Template]?.label ?? template;
 }

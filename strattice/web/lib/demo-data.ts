@@ -68,7 +68,7 @@ function build() {
     const s = STRATS[si++ % STRATS.length];
     const wiggle = 1 + (rnd() - 0.5) * 0.06;
     const sellPrice = s.px * wiggle;
-    const notional = 700 + rnd() * 800; // position sizes fit a ₹1,000 book
+    const notional = 250 + rnd() * 350; // position sizes fit a ₹1,000 paper book
     const qty = notional / sellPrice;
     const buyPrice = sellPrice - pnl / qty;
     const dayOffset = DAYS - 1 - i;
@@ -122,17 +122,18 @@ function build() {
     {
       strategy: "tsmom",
       market: "I-SOL_INR",
-      qty: 0.06,
+      qty: 0.025,
       avg_price: 12_480,
     },
     {
       strategy: "bb_breakout",
       market: "I-XRP_INR",
-      qty: 3.8,
+      qty: 1.4,
       avg_price: 204.6,
     },
   ];
 
+  const openCost = positions.reduce((a, p) => a + p.qty * p.avg_price, 0);
   const last = equity[equity.length - 1];
   // Illustrative mark-to-market: each open position drifted a few percent from its
   // average cost since entry - just enough to make the Unrealized P&L card non-zero.
@@ -168,6 +169,7 @@ function build() {
       .slice(-30),
     trades,
     positions,
+    openCost: Math.round(openCost * 100) / 100,
     breakdown: byStrategy,
     stats: {
       wins,

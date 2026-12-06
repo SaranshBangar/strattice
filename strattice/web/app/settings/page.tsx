@@ -20,11 +20,7 @@ export default async function SettingsPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
 
-  const [prefs, currency, allowShorting] = await Promise.all([
-    q.getNotificationPrefs(user.id),
-    q.getCurrency(user.id),
-    q.getAllowShorting(user.id),
-  ]);
+  const prefs = await q.getUserPrefs(user.id);
 
   return (
     <div className="space-y-6">
@@ -39,18 +35,18 @@ export default async function SettingsPage() {
         <NotificationSettings
           email={user.email}
           initial={{
-            emailEnabled: !!prefs.email_enabled,
-            telegramEnabled: !!prefs.telegram_enabled,
-            telegramChatId: prefs.telegram_chat_id ?? "",
+            emailEnabled: prefs.emailEnabled,
+            telegramEnabled: prefs.telegramEnabled,
+            telegramChatId: prefs.telegramChatId ?? "",
             telegramConfigured: telegramConfigured(),
           }}
         />
 
-        <CurrencySettings initial={currency} />
+        <CurrencySettings initial={prefs.currency} />
 
         {/* The dashboard timeline picker moved to the dashboard itself, next to the
             stat cards it controls. */}
-        <TradingPermissions initial={allowShorting} />
+        <TradingPermissions initial={prefs.allowShorting} />
 
         <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
           <div>

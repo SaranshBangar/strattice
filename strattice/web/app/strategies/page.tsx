@@ -31,7 +31,7 @@ export default async function StrategiesPage() {
   const enforced = isPricingEnforced();
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h1 className="font-display text-2xl font-semibold tracking-tight">
           Strategies
@@ -82,7 +82,7 @@ export default async function StrategiesPage() {
       </div>
 
       {/* Recurring buy (DCA): simulator only until the engine can run it live. */}
-      <section className="card p-5">
+      <section className="card min-w-0 overflow-hidden p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium text-fg">
             {DCA_META.label}
@@ -94,7 +94,7 @@ export default async function StrategiesPage() {
             simulator only
           </span>
         </div>
-        <DcaPreview />
+        <DcaPreview exchange={creds.exchange} />
       </section>
 
       <CryptoGlossarySection />

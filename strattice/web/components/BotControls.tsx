@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { setBotAction, goLiveAction } from "@/app/actions";
 import { useToast } from "@/components/Toast";
 import { GO_LIVE_PHRASE, GUARDRAILS } from "@/lib/risk";
@@ -23,6 +23,11 @@ export function BotControls({
 }) {
   const [active, setActive] = useState(initial.active);
   const [live, setLive] = useState(initial.live);
+
+  useEffect(() => {
+    setActive(initial.active);
+    setLive(initial.live);
+  }, [initial.active, initial.live]);
   const [confirming, setConfirming] = useState(false);
   const [phrase, setPhrase] = useState("");
   const [pending, start] = useTransition();

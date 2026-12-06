@@ -87,22 +87,52 @@ function fmtShortDate(unixSec: number | null): string {
     day: "numeric",
     month: "short",
     year: "2-digit",
+    timeZone: "Asia/Kolkata",
   });
+}
+
+function withCouponKpis(
+  prev: CouponAdminDashboardData,
+  coupons: CouponRow[],
+  nowSec: number,
+): CouponAdminDashboardData {
+  const activeCoupons = coupons.filter(
+    (c) => couponStatus(c, nowSec) === "active",
+  ).length;
+  return {
+    ...prev,
+    coupons,
+    kpis: {
+      ...prev.kpis,
+      activeCoupons,
+      totalCoupons: coupons.length,
+    },
+  };
 }
 
 export function AdminCouponService({
   initialData,
+  serverNow,
 }: {
   initialData: CouponAdminDashboardData;
+  serverNow: number;
 }) {
+  const nowSec = Math.floor(serverNow / 1000);
   const toast = useToast();
   const router = useRouter();
   const [data, setData] = useState<CouponAdminDashboardData>(initialData);
   const [subTab, setSubTab] = useState<"coupons" | "referrals">("coupons");
   const [busy, start] = useTransition();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmReferral, setConfirmReferral] = useState<{
+    id: string;
+    decision: "approve" | "reject";
+  } | null>(null);
 
   useEffect(() => {
     setData(initialData);
+    setConfirmDeleteId(null);
+    setConfirmReferral(null);
   }, [initialData]);
 
   // --- Create coupon form state ---
@@ -185,6 +215,9 @@ export function AdminCouponService({
           });
           setCode("");
           setBatchOutput(null);
+          setData((prev) =>
+            withCouponKpis(prev, [created, ...prev.coupons], nowSec),
+          );
           toast(`Coupon ${created.code} created.`, "success");
         } else {
           const rows = await adminCreateCouponBatchAction({
@@ -194,6 +227,9 @@ export function AdminCouponService({
             maxRedemptions: common.maxRedemptions ?? 1,
           });
           setBatchOutput(rows);
+          setData((prev) =>
+            withCouponKpis(prev, [...rows, ...prev.coupons], nowSec),
+          );
           toast(`Generated ${rows.length} single-use coupons.`, "success");
         }
         router.refresh();
@@ -211,12 +247,15 @@ export function AdminCouponService({
       try {
         const nextActive = !c.active;
         await adminToggleCouponAction(c.id, nextActive);
-        setData((prev) => ({
-          ...prev,
-          coupons: prev.coupons.map((row) =>
-            row.id === c.id ? { ...row, active: nextActive ? 1 : 0 } : row,
+        setData((prev) =>
+          withCouponKpis(
+            prev,
+            prev.coupons.map((row) =>
+              row.id === c.id ? { ...row, active: nextActive ? 1 : 0 } : row,
+            ),
+            nowSec,
           ),
-        }));
+        );
         toast(
           `${c.code} ${nextActive ? "resumed" : "paused"}.`,
           "success",
@@ -265,13 +304,17 @@ export function AdminCouponService({
   }
 
   function handleDelete(c: CouponRow) {
+    setConfirmDeleteId(null);
     start(async () => {
       try {
         await adminDeleteCouponAction(c.id);
-        setData((prev) => ({
-          ...prev,
-          coupons: prev.coupons.filter((row) => row.id !== c.id),
-        }));
+        setData((prev) =>
+          withCouponKpis(
+            prev,
+            prev.coupons.filter((row) => row.id !== c.id),
+            nowSec,
+          ),
+        );
         if (inspectedCoupon?.id === c.id) setInspectedCoupon(null);
         toast(`Deleted ${c.code}.`, "success");
         router.refresh();
@@ -346,6 +389,7 @@ export function AdminCouponService({
   }
 
   function resolveReferral(referralId: string, decision: "approve" | "reject") {
+    setConfirmReferral(null);
     start(async () => {
       try {
         const res = await adminResolveReferralAction(referralId, decision);
@@ -367,7 +411,7 @@ export function AdminCouponService({
 
   const qLower = search.trim().toLowerCase();
   const filteredCoupons = data.coupons.filter((c) => {
-    const st = couponStatus(c);
+    const st = couponStatus(c, nowSec);
     if (statusFilter !== "all" && st !== statusFilter) return false;
     if (!qLower) return true;
     return (
@@ -890,7 +934,7 @@ export function AdminCouponService({
                   </thead>
                   <tbody className="divide-y divide-white/5">
                     {filteredCoupons.map((c) => {
-                      const st = couponStatus(c);
+                      const st = couponStatus(c, nowSec);
                       const plans = parseApplicablePlans(c.applicable_plans);
                       return (
                         <tr key={c.id} className="hover:bg-white/[0.02]">
@@ -991,16 +1035,36 @@ export function AdminCouponService({
                                 {c.active ? "Pause" : "Resume"}
                               </button>
                               {c.current_redemptions === 0 &&
-                                c.reserved_redemptions === 0 && (
+                                c.reserved_redemptions === 0 &&
+                                (confirmDeleteId === c.id ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleDelete(c)}
+                                      className="rounded bg-loss/20 px-2 py-1 text-[11px] font-medium text-loss hover:bg-loss/30"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="rounded px-1.5 py-1 text-[11px] text-muted hover:text-fg"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
                                   <button
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => handleDelete(c)}
+                                    onClick={() => setConfirmDeleteId(c.id)}
                                     className="rounded bg-loss/15 px-2 py-1 text-[11px] text-loss hover:bg-loss/25"
                                   >
                                     Delete
                                   </button>
-                                )}
+                                ))}
                             </div>
                           </td>
                         </tr>
@@ -1363,24 +1427,67 @@ export function AdminCouponService({
                         </td>
                         <td className="px-4 py-2 text-right">
                           {r.status === "pending" ? (
-                            <div className="inline-flex gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => resolveReferral(r.id, "approve")}
-                                className="rounded bg-gain/15 px-2 py-1 text-[11px] text-gain hover:bg-gain/25"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => resolveReferral(r.id, "reject")}
-                                className="rounded bg-loss/15 px-2 py-1 text-[11px] text-loss hover:bg-loss/25"
-                              >
-                                Reject
-                              </button>
-                            </div>
+                            confirmReferral?.id === r.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    resolveReferral(
+                                      r.id,
+                                      confirmReferral.decision,
+                                    )
+                                  }
+                                  className={`rounded px-2 py-1 text-[11px] font-medium ${
+                                    confirmReferral.decision === "approve"
+                                      ? "bg-gain/20 text-gain hover:bg-gain/30"
+                                      : "bg-loss/20 text-loss hover:bg-loss/30"
+                                  }`}
+                                >
+                                  Confirm{" "}
+                                  {confirmReferral.decision === "approve"
+                                    ? "approve"
+                                    : "reject"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setConfirmReferral(null)}
+                                  className="rounded px-1.5 py-1 text-[11px] text-muted hover:text-fg"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setConfirmReferral({
+                                      id: r.id,
+                                      decision: "approve",
+                                    })
+                                  }
+                                  className="rounded bg-gain/15 px-2 py-1 text-[11px] text-gain hover:bg-gain/25"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setConfirmReferral({
+                                      id: r.id,
+                                      decision: "reject",
+                                    })
+                                  }
+                                  className="rounded bg-loss/15 px-2 py-1 text-[11px] text-loss hover:bg-loss/25"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            )
                           ) : (
                             <span className="font-mono text-[11px] text-faint">
                               {r.rewarded_at ?? r.created_at}

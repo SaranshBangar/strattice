@@ -9,6 +9,7 @@
 // The bot's book is genuinely INR (a CoinDCX account), so every ledger value
 // stays a raw INR number and is converted at the moment of display via
 // fx.inrRate. The live PriceChart is quoted in USD, so it gets fx.usdRate.
+import { Suspense } from "react";
 import Link from "next/link";
 import { GraphStatCard } from "@/components/GraphStatCard";
 import { Metric } from "@/components/Metric";
@@ -115,8 +116,8 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
         <GraphStatCard
           label="Practice balance"
           value={money(d.latestEquity.equity)}
-          sub="Practice cash"
-          hint="Practice cash left after money currently deployed in open trades - not an exchange wallet balance. Add Unrealized P&L to see full net worth."
+          sub={`${money(Math.max(0, d.latestEquity.equity - d.openCost))} cash · ${money(d.openCost)} deployed`}
+          hint="Paper equity (cash + open position cost) across your simulated book. Add Unrealized P&L to see full mark-to-market net worth."
           data={d.equityVals}
           labels={equityLabels}
           fmt={money}
@@ -216,7 +217,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
                 tone: "muted",
               },
               {
-                v: `${b.pnl > 0 ? "+" : ""}${fmt(b.pnl)}`,
+                v: `${b.pnl > 0 ? "+" : ""}${money(b.pnl)}`,
                 align: "right",
                 tone: b.pnl < 0 ? "bad" : b.pnl > 0 ? "good" : "muted",
               },
@@ -231,7 +232,15 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
 
       <PositionsTable positions={d.positions as unknown as Position[]} />
 
-      <TradesTable trades={d.trades} />
+      <Suspense
+        fallback={
+          <div className="card p-6 text-sm text-muted">
+            Loading trade history...
+          </div>
+        }
+      >
+        <TradesTable trades={d.trades} />
+      </Suspense>
 
       <section className="card relative overflow-hidden px-6 py-10 text-center">
         <p className="eyebrow">This could be your bot</p>

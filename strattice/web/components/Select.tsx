@@ -1,13 +1,24 @@
 "use client";
 // Accessible custom dropdown. Styled to the dark palette (the native option list
-// can't be), keyboard-driven, closes on click-outside / Escape.
-import { useEffect, useId, useRef, useState } from "react";
+// can't be), portaled into document.body so ancestor overflow-hidden never clips it,
+// keyboard-driven, closes on click-outside / Escape / Tab.
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface SelectOption {
   value: string;
   label: string;
   /** Optional leading icon (e.g. a coin logo), shown in the button and list. */
   icon?: React.ReactNode;
+}
+
+interface MenuPos {
+  top: number;
+  left: number;
+  minWidth: number;
+  maxWidth: number;
+  maxHeight: number;
+  openUp: boolean;
 }
 
 export function Select({
@@ -34,9 +45,31 @@ export function Select({
       options.findIndex((o) => o.value === value),
     ),
   );
-  const ref = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<MenuPos | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
   const current = options.find((o) => o.value === value) ?? options[0];
+
+  const measure = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el || typeof window === "undefined") return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const maxHeight = Math.min(
+      240,
+      Math.max(120, openUp ? spaceAbove : spaceBelow),
+    );
+    const maxWidth = Math.max(160, vw - 24);
+    const minWidth = Math.min(rect.width, maxWidth);
+    const left = Math.max(12, Math.min(rect.left, vw - minWidth - 12));
+    const top = openUp ? rect.top - 4 : rect.bottom + 4;
+    setMenuPos({ top, left, minWidth, maxWidth, maxHeight, openUp });
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -46,13 +79,30 @@ export function Select({
         options.findIndex((o) => o.value === value),
       ),
     );
+    measure();
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        setOpen(false);
+      const target = e.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        listRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onScroll = (e: Event) => {
+      if (listRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open, options, value]);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    window.addEventListener("resize", measure, { passive: true });
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, [open, options, value, measure]);
 
   function pick(i: number) {
     const o = options[i];
@@ -66,6 +116,10 @@ export function Select({
         e.preventDefault();
         setOpen(true);
       }
+      return;
+    }
+    if (e.key === "Tab") {
+      setOpen(false);
       return;
     }
     if (e.key === "Escape") {
@@ -86,13 +140,15 @@ export function Select({
   const pad = size === "sm" ? "px-2.5 py-1.5 text-xs" : "px-3 py-2 text-sm";
 
   return (
-    <div ref={ref} className={["relative", className ?? ""].join(" ")}>
+    <div className={["relative min-w-0", className ?? ""].join(" ")}>
       <button
+        ref={triggerRef}
         type="button"
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-controls={listId}
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? `${listId}-opt-${active}` : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
@@ -128,47 +184,63 @@ export function Select({
         </svg>
       </button>
 
-      {open && (
-        <ul
-          id={listId}
-          role="listbox"
-          className="absolute z-50 mt-1 max-h-60 w-full min-w-max max-w-[calc(100vw-2rem)] overflow-auto rounded-md border border-line bg-panel py-1 shadow-xl shadow-black/40"
-        >
-          {options.map((o, i) => {
-            const selected = o.value === value;
-            return (
-              <li
-                key={o.value}
-                role="option"
-                aria-selected={selected}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => pick(i)}
-                className={[
-                  "flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm",
-                  i === active ? "bg-inset text-fg" : "text-dim",
-                ].join(" ")}
-              >
-                {o.icon}
-                <span className="flex-1 truncate">{o.label}</span>
-                {selected && (
-                  <svg
-                    viewBox="0 0 20 20"
-                    className="h-3.5 w-3.5 shrink-0 text-accent"
-                    fill="currentColor"
-                    aria-hidden="true"
-                  >
-                    <path
-                      fillRule="evenodd"
-                      d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0l-3.5-3.5a1 1 0 1 1 1.4-1.4l2.8 2.79 6.8-6.79a1 1 0 0 1 1.4 0Z"
-                      clipRule="evenodd"
-                    />
-                  </svg>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {open &&
+        menuPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <ul
+            ref={listRef}
+            id={listId}
+            role="listbox"
+            style={{
+              position: "fixed",
+              top: menuPos.top,
+              left: menuPos.left,
+              minWidth: menuPos.minWidth,
+              maxWidth: menuPos.maxWidth,
+              maxHeight: menuPos.maxHeight,
+              transform: menuPos.openUp ? "translateY(-100%)" : undefined,
+            }}
+            className="z-[60] overflow-auto rounded-md border border-line bg-panel py-1 shadow-xl shadow-black/40"
+          >
+            {options.map((o, i) => {
+              const selected = o.value === value;
+              return (
+                <li
+                  key={o.value}
+                  id={`${listId}-opt-${i}`}
+                  role="option"
+                  aria-selected={selected}
+                  onMouseEnter={() => setActive(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(i)}
+                  className={[
+                    "flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm",
+                    i === active ? "bg-inset text-fg" : "text-dim",
+                  ].join(" ")}
+                >
+                  {o.icon}
+                  <span className="flex-1 truncate">{o.label}</span>
+                  {selected && (
+                    <svg
+                      viewBox="0 0 20 20"
+                      className="h-3.5 w-3.5 shrink-0 text-accent"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0l-3.5-3.5a1 1 0 1 1 1.4-1.4l2.8 2.79 6.8-6.79a1 1 0 0 1 1.4 0Z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  )}
+                </li>
+              );
+            })}
+          </ul>,
+          document.body,
+        )}
     </div>
   );
 }

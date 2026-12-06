@@ -39,6 +39,9 @@ export default async function AccountPage() {
   const enabledStrategies = strategies.filter((s) => s.enabled).length;
   const pro = isProTier(tier.name);
   const enforced = isPricingEnforced();
+  const hasCredError = /api key|credential|unreadable|re-save/i.test(
+    bot.last_error ?? "",
+  );
 
   return (
     <div className="space-y-6">
@@ -61,25 +64,28 @@ export default async function AccountPage() {
               <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
                 Step 1 · Connect your exchange
               </h2>
-              {creds.linked && (
-                <span className="rounded-sm bg-gain/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-gain">
-                  Done
-                </span>
-              )}
+              {creds.linked &&
+                (hasCredError ? (
+                  <span className="rounded-sm bg-warn/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-warn">
+                    Action needed
+                  </span>
+                ) : (
+                  <span className="rounded-sm bg-gain/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-gain">
+                    Done
+                  </span>
+                ))}
             </div>
             <p className="mt-1 text-xs text-muted">
               CoinDCX (INR) or Binance (USDT).
             </p>
 
-            {/api key|credential|unreadable|re-save/i.test(
-              bot.last_error ?? "",
-            ) && (
+            {hasCredError && (
               <p className="mt-3 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-sm text-warn">
                 {bot.last_error}
               </p>
             )}
 
-            {creds.linked && (
+            {creds.linked && !hasCredError && (
               <p className="mt-3 flex items-center gap-2 rounded-md border border-gain/30 bg-gain/10 px-3 py-2 text-sm text-gain">
                 <svg
                   viewBox="0 0 20 20"
