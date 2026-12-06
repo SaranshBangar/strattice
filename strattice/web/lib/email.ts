@@ -12,6 +12,7 @@ import net from "node:net";
 import tls from "node:tls";
 import { lookup } from "node:dns/promises";
 import { randomUUID } from "node:crypto";
+import { ADMIN_EMAIL } from "./admin";
 import { decrypt } from "./crypto";
 import { reportOpsError } from "./ops";
 import { getEmailSettingsRow } from "./queries";
@@ -1047,4 +1048,76 @@ export function sendTradeEmail(
       cta: { label: "View dashboard", href: `${appUrl()}/dashboard` },
     }),
   );
+}
+
+export async function sendOpsAlertEmail(payload: {
+  key: string;
+  status: "down" | "recovered" | "error" | "test";
+  message: string;
+  details?: Record<string, unknown>;
+}): Promise<{
+  ok: boolean;
+  recipient: string;
+  provider: EmailProvider;
+  error?: string;
+}> {
+  const recipient = ADMIN_EMAIL.trim();
+  const cfg = await getEffectiveEmailConfig();
+  if (!recipient || !isValidEmailAddress(recipient)) {
+    return {
+      ok: false,
+      recipient: "",
+      provider: cfg.provider,
+      error: "ADMIN_EMAIL is not configured",
+    };
+  }
+  if (!cfg.configured) {
+    return {
+      ok: false,
+      recipient,
+      provider: cfg.provider,
+      error: "Email service is not configured",
+    };
+  }
+
+  const label = payload.status.toUpperCase();
+  const subject = `[${BRAND} Ops] ${label}: ${payload.key}`;
+  const nowUtc = new Date().toUTCString();
+  const rows: Row[] = [
+    ["Check", payload.key],
+    ["Status", label],
+    ["Message", payload.message],
+    ["Time", nowUtc],
+  ];
+  if (payload.details) {
+    for (const [k, v] of Object.entries(payload.details).slice(0, 8)) {
+      rows.push([k, typeof v === "string" ? v : JSON.stringify(v)]);
+    }
+  }
+
+  const html = layout({
+    heading: `${label}: ${payload.key}`,
+    lead: payload.message,
+    rows,
+    cta: { label: "Open Ops & Health", href: `${appUrl()}/admin` },
+    note: `Automated watchdog notification from ${BRAND}.`,
+  });
+  const text = [
+    subject,
+    "",
+    ...rows.map(([k, v]) => `${k}: ${v}`),
+    "",
+    `Ops Console: ${appUrl()}/admin`,
+  ].join("\n");
+
+  const res = await deliverBatchWithConfig(
+    [{ to: recipient, subject, html, text }],
+    cfg,
+  );
+  return {
+    ok: res.delivered > 0,
+    recipient,
+    provider: cfg.provider,
+    ...(res.errors[0] ? { error: res.errors[0] } : {}),
+  };
 }
