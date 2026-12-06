@@ -89,7 +89,7 @@ export default async function BillingPage() {
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-muted">
             {pro
-              ? "Live trading, all 8 templates, the Custom Builder, and unlimited active strategies are enabled."
+              ? "Live trading, all 6 templates + AI Forecast, the Custom Builder, and unlimited active strategies are enabled."
               : !enforced
                 ? "Paid limits start on 1 January 2027. Early-access accounts receive 1 year of Pro free through 1 Jan 2028."
                 : "Free accounts run Practice Mode with Bollinger Breakout, Donchian Trend, and 1 active strategy."}
@@ -122,7 +122,7 @@ export default async function BillingPage() {
               </div>
               <ul className="mt-3 space-y-1.5 text-xs text-dim">
                 <li>• Real Money live execution (CoinDCX &amp; Binance)</li>
-                <li>• All 8 battle-tested strategy templates</li>
+                <li>• All 6 strategy templates + AI Forecast</li>
                 <li>• Custom Strategy Builder with live backtests</li>
                 <li>• Unlimited active strategies across markets</li>
               </ul>

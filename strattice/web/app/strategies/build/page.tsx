@@ -70,8 +70,8 @@ export default async function BuildStrategyPage() {
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
             Free accounts include 2 starter templates (Bollinger Breakout and
             Donchian Trend) in Practice Mode. Upgrade to Strattice Pro to unlock
-            the Custom Strategy Builder, all 8 templates, unlimited active
-            strategies, and Real Money trading.
+            the Custom Strategy Builder, all 6 templates + AI Forecast,
+            unlimited active strategies, and Real Money trading.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Link
