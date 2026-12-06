@@ -59,7 +59,8 @@ export async function GET(req: Request) {
           "content-disposition": "inline",
           // Logos are effectively immutable; let browsers keep them for a day
           // and serve stale for a week while revalidating.
-          "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+          "cache-control":
+            "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800",
         },
       });
     } catch {

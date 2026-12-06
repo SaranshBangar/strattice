@@ -19,6 +19,10 @@ _client: Client | None = None
 
 
 def _cfg() -> dict:
+    from . import tenant
+    ctx = tenant.current()
+    if ctx is not None:
+        return ctx.cfg
     global _cfg_cache
     if _cfg_cache is None:
         _cfg_cache = config.load()
@@ -76,7 +80,7 @@ def quote_currency() -> str:
 
 def equity(client: Client | None = None) -> float:
     """Total net worth in the quote currency. Open positions marked at cost (avg)."""
-    if config.LIVE:
+    if config.is_live():
         c = _live_client(client)
         return c.free_balance(quote_currency()) + audit.today_stats()["capital_at_risk"]
     return (
@@ -88,7 +92,7 @@ def equity(client: Client | None = None) -> float:
 
 def free_balance(client: Client | None = None) -> float:
     """Uninvested cash available to deploy (quote currency)."""
-    if config.LIVE:
+    if config.is_live():
         return _live_client(client).free_balance(quote_currency())
     return equity() - audit.today_stats()["capital_at_risk"]
 

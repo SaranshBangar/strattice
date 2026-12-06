@@ -136,6 +136,33 @@ def inr_per_usdt() -> float:
     return value
 
 
+def is_live() -> bool:
+    """True when the active execution context is LIVE (supports multi-tenant ContextVar)."""
+    from . import tenant
+    ctx = tenant.current()
+    if ctx is not None:
+        return bool(ctx.live)
+    return LIVE
+
+
+def db_path() -> Path:
+    """SQLite path for the active context (tenant DB when inside use_tenant, else DB_PATH)."""
+    from . import tenant
+    ctx = tenant.current()
+    if ctx is not None:
+        return ctx.db_path
+    return DB_PATH
+
+
+def current_cfg() -> dict:
+    """Config dict for the active context (tenant cfg when inside use_tenant, else load())."""
+    from . import tenant
+    ctx = tenant.current()
+    if ctx is not None:
+        return ctx.cfg
+    return load()
+
+
 def mode_str() -> str:
     if LIVE:
         return "LIVE"

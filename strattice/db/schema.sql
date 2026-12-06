@@ -376,3 +376,12 @@ create table if not exists referrals (
 );
 create index if not exists idx_referrals_referrer on referrals(referrer_user_id, status);
 create index if not exists idx_referrals_created on referrals(created_at desc);
+
+-- Scale indexes (0013)
+create index if not exists idx_trades_user_status_ts on trades(user_id, status, ts desc);
+create index if not exists idx_trades_user_tax on trades(user_id, dry_run, status, side, ts);
+create index if not exists idx_positions_user_qty on positions(user_id, qty);
+create index if not exists idx_bot_state_active_user on bot_state(active, user_id);
+create index if not exists idx_equity_ts on equity_snapshots(ts);
+create index if not exists idx_subscription_checkouts_user_status on subscription_checkouts(user_id, status);
+create index if not exists idx_user_email_lower on user(lower(email));

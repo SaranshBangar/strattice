@@ -1,7 +1,7 @@
 // App data access on D1 (raw SQL). Server-only (uses the master key for credential crypto).
 import "server-only";
 import { randomUUID } from "crypto";
-import { d1Query, d1First } from "./d1";
+import { d1Batch, d1Query, d1First } from "./d1";
 import { encrypt } from "./crypto";
 import { resolveTier, isAllowed, type Tier } from "./entitlements";
 import {
@@ -1179,14 +1179,14 @@ export async function listUsersAdmin(
   const size = Math.min(100, Math.max(5, pageSize));
   const cleanSearch = search.trim().slice(0, 100).toLowerCase();
   const like = `%${escapeLike(cleanSearch)}%`;
-  const [countRow, rows] = await withSuppressionsTable(() =>
-    Promise.all([
-      d1First<{ n: number }>(
-        "select count(*) as n from user where lower(email) like ? escape '\\'",
-        [like],
-      ),
-      d1Query<AdminUser>(
-        `select u.id, u.email, u.name, u.createdAt as created_at,
+  const [countRows, rows] = await withSuppressionsTable(() =>
+    d1Batch([
+      {
+        sql: "select count(*) as n from user where lower(email) like ? escape '\\'",
+        params: [like],
+      },
+      {
+        sql: `select u.id, u.email, u.name, u.createdAt as created_at,
                 coalesce(s.tier,'free') as tier, coalesce(s.status,'-') as status, s.period_end,
                 coalesce(b.active,0) as bot_active, coalesce(b.live,0) as bot_live, b.last_heartbeat,
                 (case when c.user_id is not null then 1 else 0 end) as linked,
@@ -1200,11 +1200,17 @@ export async function listUsersAdmin(
          where lower(u.email) like ? escape '\\'
          order by u.createdAt desc
          limit ? offset ?`,
-        [like, size, (p - 1) * size],
-      ),
+        params: [like, size, (p - 1) * size],
+      },
     ]),
   );
-  return { rows, total: countRow?.n ?? 0, page: p, pageSize: size };
+  const countRow = countRows[0] as { n: number } | undefined;
+  return {
+    rows: rows as unknown as AdminUser[],
+    total: countRow?.n ?? 0,
+    page: p,
+    pageSize: size,
+  };
 }
 
 export interface AdminStats {
@@ -1216,23 +1222,27 @@ export interface AdminStats {
   byTier: Record<string, number>;
 }
 export async function adminStats(): Promise<AdminStats> {
-  const [tot, pay, bots, trades, tiers] = await withCheckoutsTable(() =>
-    Promise.all([
-      d1First<{ n: number }>("select count(*) as n from user"),
-      d1First<{ n: number }>(
-        `select count(*) as n from subscriptions s where ${PAYING}`,
-      ),
-      d1First<{ active: number; live: number }>(
-        "select coalesce(sum(active),0) as active, coalesce(sum(case when active=1 and live=1 then 1 else 0 end),0) as live from bot_state",
-      ),
-      d1First<{ n: number }>("select count(*) as n from trades"),
-      d1Query<{ tier: string; n: number }>(
-        `select s.tier as tier, count(*) as n from subscriptions s where ${PAYING} group by s.tier`,
-      ),
-    ]),
+  const [totRows, payRows, botRows, tradeRows, tiers] = await withCheckoutsTable(
+    () =>
+      d1Batch([
+        { sql: "select count(*) as n from user" },
+        { sql: `select count(*) as n from subscriptions s where ${PAYING}` },
+        {
+          sql: "select coalesce(sum(active),0) as active, coalesce(sum(case when active=1 and live=1 then 1 else 0 end),0) as live from bot_state",
+        },
+        { sql: "select count(*) as n from trades" },
+        {
+          sql: `select s.tier as tier, count(*) as n from subscriptions s where ${PAYING} group by s.tier`,
+        },
+      ]),
   );
+  const tot = totRows[0] as { n: number } | undefined;
+  const pay = payRows[0] as { n: number } | undefined;
+  const bots = botRows[0] as { active: number; live: number } | undefined;
+  const trades = tradeRows[0] as { n: number } | undefined;
   const byTier: Record<string, number> = {};
-  for (const t of tiers) byTier[t.tier] = t.n;
+  for (const t of tiers as unknown as { tier: string; n: number }[])
+    byTier[t.tier] = t.n;
   return {
     users: tot?.n ?? 0,
     paying: pay?.n ?? 0,
@@ -1441,6 +1451,270 @@ export function financialYear(now = new Date()): {
   const y =
     ist.getUTCMonth() >= 3 ? ist.getUTCFullYear() : ist.getUTCFullYear() - 1;
   return financialYearBounds(y);
+}
+
+export interface DashboardInitial {
+  prefs: UserPrefs;
+  bot: BotState;
+  equity: {
+    equity: number;
+    free: number;
+    unrealized_pnl: number;
+    realized_today: number;
+    trades_today: number;
+    ts: string;
+  } | null;
+  positions: Record<string, unknown>[];
+  trades: Record<string, unknown>[];
+  breakdown: StrategyStat[];
+  stats: TradeStats;
+  strategies: StrategyRow[];
+  creds: { linked: boolean; label?: string; exchange: Exchange };
+  tax: TaxSummary;
+}
+
+const EMPTY_STATS: TradeStats = {
+  total: 0,
+  wins: 0,
+  losses: 0,
+  pnl: 0,
+  tds: 0,
+  best: 0,
+  worst: 0,
+  volume: 0,
+  livePnl: 0,
+  paperPnl: 0,
+  liveTrades: 0,
+  paperTrades: 0,
+};
+
+/** Fetch all non-window dashboard queries in 1 D1 batch round trip. */
+export async function getDashboardInitial(
+  userId: string,
+  fy: { startISO: string; endISO: string },
+): Promise<DashboardInitial> {
+  try {
+    const [
+      prefsRows,
+      botRows,
+      equityRows,
+      positions,
+      trades,
+      breakdown,
+      statRows,
+      strategies,
+      credRows,
+      taxRows,
+    ] = await d1Batch([
+      {
+        sql: "select email_enabled, telegram_enabled, telegram_chat_id, currency, stat_window, allow_shorting from notification_prefs where user_id = ?",
+        params: [userId],
+      },
+      {
+        sql: "select active, live, last_heartbeat, last_error from bot_state where user_id = ?",
+        params: [userId],
+      },
+      {
+        sql: "select equity, free, unrealized_pnl, realized_today, trades_today, ts from equity_snapshots where user_id = ? order by ts desc limit 1",
+        params: [userId],
+      },
+      {
+        sql: "select strategy, market, qty, avg_price from positions where user_id = ? and qty != 0",
+        params: [userId],
+      },
+      {
+        sql: "select strategy, market, side, qty, price, notional, status, realized_pnl, tds, dry_run, ts from trades where user_id = ? order by ts desc limit ?",
+        params: [userId, 500],
+      },
+      {
+        sql: `select strategy, market, count(*) as trades, coalesce(sum(realized_pnl),0) as pnl,
+                coalesce(sum(case when side = 'sell' and realized_pnl > 0 then 1 else 0 end),0) as wins,
+                coalesce(sum(case when side = 'sell' and realized_pnl < 0 then 1 else 0 end),0) as losses
+         from trades where user_id = ? and ${EXECUTED} group by strategy, market order by pnl desc`,
+        params: [userId],
+      },
+      {
+        sql: `select count(*) as total,
+                coalesce(sum(case when side = 'sell' and realized_pnl > 0 then 1 else 0 end),0) as wins,
+                coalesce(sum(case when side = 'sell' and realized_pnl < 0 then 1 else 0 end),0) as losses,
+                coalesce(sum(realized_pnl),0) as pnl,
+                coalesce(sum(tds),0) as tds,
+                coalesce(max(realized_pnl),0) as best,
+                coalesce(min(realized_pnl),0) as worst,
+                coalesce(sum(notional),0) as volume,
+                coalesce(sum(case when dry_run = 0 then realized_pnl else 0 end),0) as livePnl,
+                coalesce(sum(case when dry_run = 1 then realized_pnl else 0 end),0) as paperPnl,
+                coalesce(sum(case when dry_run = 0 then 1 else 0 end),0) as liveTrades,
+                coalesce(sum(case when dry_run = 1 then 1 else 0 end),0) as paperTrades
+         from trades where user_id = ? and ${EXECUTED}`,
+        params: [userId],
+      },
+      {
+        sql: "select id, template, market, params, enabled, position, weight from user_strategies where user_id = ? order by position",
+        params: [userId],
+      },
+      {
+        sql: "select key_label, exchange from exchange_credentials where user_id = ?",
+        params: [userId],
+      },
+      {
+        sql: `select case when market like '%\\_USDT' escape '\\' then 'USDT' else 'INR' end as quote,
+                count(*) as sells,
+                coalesce(sum(notional),0) as consideration,
+                coalesce(sum(case when realized_pnl > 0 then realized_pnl else 0 end),0) as gains,
+                coalesce(sum(case when realized_pnl < 0 then realized_pnl else 0 end),0) as losses,
+                coalesce(sum(tds),0) as tds
+         from trades
+         where user_id = ? and dry_run = 0 and status = 'placed' and side = 'sell'
+           and ts >= ? and ts < ?
+         group by quote`,
+        params: [userId, fy.startISO, fy.endISO],
+      },
+    ]);
+
+    const pRow = prefsRows[0] as Record<string, unknown> | undefined;
+    const prefs: UserPrefs = pRow
+      ? {
+          emailEnabled: !!pRow.email_enabled,
+          telegramEnabled: !!pRow.telegram_enabled,
+          telegramChatId: (pRow.telegram_chat_id as string | null) ?? null,
+          currency: (pRow.currency as string | null) ?? "INR",
+          statWindow: (pRow.stat_window as string | null) ?? "1d",
+          allowShorting: !!pRow.allow_shorting,
+        }
+      : {
+          emailEnabled: true,
+          telegramEnabled: false,
+          telegramChatId: null,
+          currency: "INR",
+          statWindow: "1d",
+          allowShorting: false,
+        };
+    const credRow = credRows[0] as
+      | { key_label: string; exchange: string }
+      | undefined;
+    const emptyTax: TaxBucket = {
+      sells: 0,
+      consideration: 0,
+      gains: 0,
+      losses: 0,
+      tds: 0,
+    };
+    const tRows = taxRows as unknown as (TaxBucket & { quote: string })[];
+    const inrTax = tRows.find((r) => r.quote === "INR") ?? emptyTax;
+    const usdtTax = tRows.find((r) => r.quote === "USDT");
+
+    return {
+      prefs,
+      bot: (botRows[0] as unknown as BotState | undefined) ?? {
+        active: 0,
+        live: 0,
+        last_heartbeat: null,
+        last_error: null,
+      },
+      equity:
+        (equityRows[0] as unknown as DashboardInitial["equity"]) ?? null,
+      positions,
+      trades,
+      breakdown: breakdown as unknown as StrategyStat[],
+      stats: (statRows[0] as unknown as TradeStats | undefined) ?? EMPTY_STATS,
+      strategies: strategies as unknown as StrategyRow[],
+      creds: credRow
+        ? {
+            linked: true,
+            label: credRow.key_label,
+            exchange: exchangeOf(credRow.exchange),
+          }
+        : { linked: false, exchange: DEFAULT_EXCHANGE },
+      tax:
+        usdtTax && usdtTax.sells > 0
+          ? { ...inrTax, usdt: usdtTax }
+          : { ...inrTax },
+    };
+  } catch (e) {
+    const msg = String(e);
+    if (!msg.includes("no such column") && !msg.includes("no such table")) {
+      throw e;
+    }
+    const [
+      prefs,
+      bot,
+      equity,
+      positions,
+      trades,
+      breakdown,
+      stats,
+      strategies,
+      creds,
+      tax,
+    ] = await Promise.all([
+      getUserPrefs(userId),
+      getBotState(userId),
+      latestEquity(userId),
+      openPositions(userId),
+      recentTrades(userId, 500),
+      strategyBreakdown(userId),
+      tradeStats(userId),
+      listStrategies(userId),
+      credentialsLinked(userId),
+      taxSummary(userId, fy.startISO, fy.endISO),
+    ]);
+    return {
+      prefs,
+      bot,
+      equity,
+      positions,
+      trades,
+      breakdown,
+      stats,
+      strategies,
+      creds,
+      tax,
+    };
+  }
+}
+
+/** Fetch both windowed chart series in 1 D1 batch round trip. */
+export async function getDashboardSeries(
+  userId: string,
+  sinceISO: string | null,
+  days: number,
+  target = 500,
+): Promise<{ series: EquityPoint[]; daily: DailyPnl[] }> {
+  try {
+    const [seriesRows, dailyRows] = await d1Batch([
+      {
+        sql: `with w as (
+                select ts, equity, free, unrealized_pnl, realized_today,
+                       row_number() over (order by ts) as rn,
+                       count(*) over () as cnt
+                from equity_snapshots
+                where user_id = ? and (? is null or ts >= ?)
+              )
+              select ts, equity, free, unrealized_pnl, realized_today
+              from w
+              where cnt <= ? or (rn - 1) % max(1, (cnt + ? - 1) / ?) = 0
+              order by ts`,
+        params: [userId, sinceISO, sinceISO, target, target, target],
+      },
+      {
+        sql: `select substr(ts,1,10) as day, coalesce(sum(realized_pnl),0) as pnl, count(*) as trades
+              from trades where user_id = ? and ${EXECUTED} group by substr(ts,1,10) order by day desc limit ?`,
+        params: [userId, days],
+      },
+    ]);
+    return {
+      series: seriesRows as unknown as EquityPoint[],
+      daily: (dailyRows as unknown as DailyPnl[]).reverse(),
+    };
+  } catch (e) {
+    if (!String(e).includes("no such column: unrealized_pnl")) throw e;
+    const [series, daily] = await Promise.all([
+      equitySeries(userId, { sinceISO, target }),
+      dailyPnl(userId, days),
+    ]);
+    return { series, daily };
+  }
 }
 
 /** LIVE sell legs inside a financial year - the trades that are actual tax events.

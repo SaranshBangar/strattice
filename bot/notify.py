@@ -43,8 +43,8 @@ _spool_lock = threading.Lock()
 
 
 def _spool_path():
-    # Lives next to the bot's DB so each SaaS per-user subprocess spools separately.
-    return config.DB_PATH.parent / "alerts_spool.jsonl"
+    # Lives next to the bot's DB so each SaaS per-user tenant spools separately.
+    return config.db_path().parent / "alerts_spool.jsonl"
 
 
 def _spool_append(msg: str) -> None:
@@ -160,7 +160,10 @@ def _email_trade_sync(side: str, market: str, qty: float, price: float, notional
 def email_trade(*, side: str, market: str, qty: float, price: float, notional: float,
                 strategy: str, dry_run: bool) -> None:
     """Enqueue a fill notification to the web app so it emails NOTIFY_EMAIL. Never raises,
-    never blocks the caller."""
+    never blocks the caller. Multi-tenant worker deliveries route via store._notify_trades."""
+    from . import tenant
+    if tenant.current() is not None:
+        return
     if not (config.STRATTICE_URL and config.INTERNAL_API_KEY and config.NOTIFY_EMAIL):
         return  # ponytail: no creds => skip, like the Telegram log-only path
     _enqueue(_email_trade_sync, side, market, qty, price, notional, strategy, dry_run)
@@ -189,7 +192,12 @@ def _send_sync(msg: str) -> None:
 
 
 def send(msg: str) -> None:
+    from . import tenant
     msg = scrub(msg)
+    ctx = tenant.current()
+    if ctx is not None:
+        log.info("ALERT [%s]: %s", ctx.user_id[:8], msg)
+        return
     log.info("ALERT: %s", msg)
     if not (config.TELEGRAM_TOKEN and config.TELEGRAM_CHAT_ID):
         return  # ponytail: no creds => log-only mode, nothing to send

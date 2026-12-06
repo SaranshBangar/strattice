@@ -11,45 +11,60 @@ import logging
 import os
 import random
 import sqlite3
+import threading
 import time
 import uuid
+import zlib
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter
 
 # Cloudflare D1 enforces a strict 100 bound-parameter limit per SQL statement.
 _D1_MAX_PARAMS = 100
-_EQUITY_SNAPSHOT_INTERVAL = int(os.getenv("EQUITY_SNAPSHOT_INTERVAL", "300"))
-_EQUITY_RETENTION_DAYS = int(os.getenv("EQUITY_RETENTION_DAYS", "90"))
+_EQUITY_SNAPSHOT_INTERVAL = int(os.getenv("EQUITY_SNAPSHOT_INTERVAL", "900"))
+_EQUITY_RETENTION_DAYS = int(os.getenv("EQUITY_RETENTION_DAYS", "30"))
 
 
 class D1:
-    """Minimal D1 REST client. One statement per call; `?` positional params (SQLite style)."""
+    """D1 client supporting native Workers D1 Gateway (/query, /batch) or Cloudflare REST API."""
 
     def __init__(self) -> None:
-        acct = os.getenv("CF_ACCOUNT_ID")
-        dbid = os.getenv("CF_D1_DATABASE_ID")
-        self.token = os.getenv("CF_API_TOKEN")
-        if not (acct and dbid and self.token):
-            raise RuntimeError("set CF_ACCOUNT_ID, CF_D1_DATABASE_ID, CF_API_TOKEN")
-        self.url = (f"https://api.cloudflare.com/client/v4/accounts/{acct}"
-                    f"/d1/database/{dbid}/query")
+        gw_url = (os.getenv("D1_GATEWAY_URL") or "").strip().rstrip("/")
+        gw_tok = (os.getenv("D1_GATEWAY_TOKEN") or "").strip()
+        self.batch_url: str | None = None
+        if gw_url and gw_tok:
+            self.token = gw_tok
+            self.url = f"{gw_url}/query"
+            self.batch_url = f"{gw_url}/batch"
+            self._gateway = True
+        else:
+            acct = os.getenv("CF_ACCOUNT_ID")
+            dbid = os.getenv("CF_D1_DATABASE_ID")
+            self.token = os.getenv("CF_API_TOKEN")
+            if not (acct and dbid and self.token):
+                raise RuntimeError(
+                    "set D1_GATEWAY_URL+D1_GATEWAY_TOKEN or CF_ACCOUNT_ID, CF_D1_DATABASE_ID, CF_API_TOKEN"
+                )
+            self.url = (f"https://api.cloudflare.com/client/v4/accounts/{acct}"
+                        f"/d1/database/{dbid}/query")
+            self._gateway = False
         self._s = requests.Session()
+        adapter = HTTPAdapter(pool_connections=32, pool_maxsize=32)
+        self._s.mount("https://", adapter)
+        self._s.mount("http://", adapter)
 
     def close(self) -> None:
         self._s.close()
 
-    def query(self, sql: str, params: list | None = None) -> list[dict]:
-        p = params or []
-        if len(p) > _D1_MAX_PARAMS:
-            raise ValueError(f"D1 parameter count {len(p)} exceeds {_D1_MAX_PARAMS}")
+    def _post_with_retry(self, url: str, payload: dict) -> dict:
         last_exc: Exception | None = None
         for attempt in range(4):
             try:
                 r = self._s.post(
-                    self.url,
+                    url,
                     headers={"Authorization": f"Bearer {self.token}"},
-                    json={"sql": sql, "params": p},
+                    json=payload,
                     timeout=30,
                 )
                 if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
@@ -60,8 +75,8 @@ class D1:
                 r.raise_for_status()
                 body = r.json()
                 if not body.get("success"):
-                    raise RuntimeError(f"D1 error: {body.get('errors')}")
-                return body["result"][0]["results"]
+                    raise RuntimeError(f"D1 error: {body.get('errors') or body.get('error')}")
+                return body
             except requests.RequestException as e:
                 last_exc = e
                 if attempt < 3:
@@ -69,6 +84,34 @@ class D1:
                     continue
                 raise
         raise last_exc  # pragma: no cover
+
+    def query(self, sql: str, params: list | None = None) -> list[dict]:
+        p = params or []
+        if len(p) > _D1_MAX_PARAMS:
+            raise ValueError(f"D1 parameter count {len(p)} exceeds {_D1_MAX_PARAMS}")
+        body = self._post_with_retry(self.url, {"sql": sql, "params": p})
+        if self._gateway:
+            return body.get("results") or []
+        return body["result"][0]["results"]
+
+    def batch(self, statements: list[tuple[str, list | None]]) -> list[list[dict]]:
+        """Execute multiple SQL statements in minimal HTTP calls via Gateway /batch."""
+        if not statements:
+            return []
+        for sql, params in statements:
+            p = params or []
+            if len(p) > _D1_MAX_PARAMS:
+                raise ValueError(f"D1 parameter count {len(p)} exceeds {_D1_MAX_PARAMS}")
+        if self.batch_url:
+            out: list[list[dict]] = []
+            for chunk in _chunked(statements, 40):
+                body = self._post_with_retry(
+                    self.batch_url,
+                    {"statements": [{"sql": s, "params": (p or [])} for s, p in chunk]},
+                )
+                out.extend(body.get("results") or [])
+            return out
+        return [self.query(s, p) for s, p in statements]
 
 
 def connect() -> D1:
@@ -108,8 +151,8 @@ def _ignore_dup(db: D1, ddl: str) -> None:
             raise
 
 
-def active_users(db: D1) -> list[dict]:
-    """Bot-on users with linked credentials.
+def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
+    """Bot-on users with linked credentials (optionally filtered to one shard).
     Each: {user_id, exchange, tier, live, allow_shorting, strategies[], api_key, secret}.
     Credentials decrypted here (in memory). Users without creds or with corrupt rows are skipped."""
     import crypto  # local import: only the supervisor path needs the master key
@@ -140,17 +183,24 @@ def active_users(db: D1) -> list[dict]:
     if rows is None:
         rows = db.query(sql)
     eligible = [r for r in rows if r.get("api_key_enc") and r.get("secret_enc")]
+    if shard_total > 1:
+        eligible = [
+            r for r in eligible
+            if (zlib.crc32(str(r["user_id"]).encode("utf-8")) % shard_total) == shard_id
+        ]
 
     # Batched query for active users' strategies, chunked <= 90 to stay under D1's 100-param limit.
     uids = [r["user_id"] for r in eligible]
     strats_by_uid: dict[str, list[dict]] = {uid: [] for uid in uids}
+    strat_stmts: list[tuple[str, list]] = []
     for batch in _chunked(uids, 90):
         placeholders = ",".join("?" for _ in batch)
-        strat_rows = db.query(
+        strat_stmts.append((
             f"""select id, user_id, template, market, params, enabled, weight from user_strategies
                where user_id in ({placeholders}) order by user_id, position, created_at""",
             list(batch),
-        )
+        ))
+    for strat_rows in db.batch(strat_stmts):
         for s in strat_rows:
             strats_by_uid.setdefault(s["user_id"], []).append(s)
 
@@ -167,7 +217,7 @@ def active_users(db: D1) -> list[dict]:
         except Exception as e:
             logging.getLogger("store").error("skipping unreadable user %s: %s", uid[:8], e)
             try:
-                heartbeat(db, uid, "Stored credentials or strategy config unreadable — please re-save in Account.")
+                heartbeat(db, uid, "Stored credentials or strategy config unreadable - please re-save in Account.")
             except Exception:
                 pass
             continue
@@ -223,30 +273,33 @@ def _with_lease_table(db: D1, fn):
         return fn()
 
 
-def acquire_lease(db: D1, owner_id: str, ttl_s: int = 120) -> bool:
-    """Single-leader lease in D1 so overlapping rolling Daemon containers never double-trade."""
+def acquire_lease(db: D1, owner_id: str, ttl_s: int = 120,
+                  shard_id: int = 0, shard_total: int = 1) -> bool:
+    """Single-leader lease in D1 (per-shard when sharded) so rolling containers never double-trade."""
+    lease_key = "singleton" if shard_total <= 1 else f"shard-{shard_id}"
     now = int(time.time())
     exp = now + ttl_s
     rows = _with_lease_table(
         db,
         lambda: db.query(
-            """insert into supervisor_lease(id, owner_id, expires_at) values ('singleton', ?, ?)
+            """insert into supervisor_lease(id, owner_id, expires_at) values (?, ?, ?)
                on conflict(id) do update set owner_id=excluded.owner_id, expires_at=excluded.expires_at
                where supervisor_lease.owner_id = excluded.owner_id or supervisor_lease.expires_at < ?
                returning owner_id""",
-            [owner_id, exp, now],
+            [lease_key, owner_id, exp, now],
         ),
     )
     return bool(rows and rows[0].get("owner_id") == owner_id)
 
 
-def release_lease(db: D1, owner_id: str) -> None:
+def release_lease(db: D1, owner_id: str, shard_id: int = 0, shard_total: int = 1) -> None:
+    lease_key = "singleton" if shard_total <= 1 else f"shard-{shard_id}"
     try:
         _with_lease_table(
             db,
             lambda: db.query(
-                "delete from supervisor_lease where id = 'singleton' and owner_id = ?",
-                [owner_id],
+                "delete from supervisor_lease where id = ? and owner_id = ?",
+                [lease_key, owner_id],
             ),
         )
     except Exception as e:
@@ -290,11 +343,70 @@ def heartbeat(db: D1, user_id: str, error: str | None = None) -> None:
     )
 
 
+def heartbeats_batch(db: D1, items: list[tuple[str, str | None]]) -> None:
+    """Flush all user heartbeats in minimal batched D1 statements (30 rows/stmt <= 100 params)."""
+    if not items:
+        return
+    now = int(time.time())
+    stmts: list[tuple[str, list]] = []
+    for chunk in _chunked(items, 30):
+        params: list = []
+        for uid, err in chunk:
+            params += [uid, now, err]
+        stmts.append((
+            "insert into bot_state(user_id, active, last_heartbeat, last_error) values "
+            + ",".join("(?,1,?,?)" for _ in chunk)
+            + " on conflict(user_id) do update set last_heartbeat=excluded.last_heartbeat,"
+              " last_error=excluded.last_error",
+            params,
+        ))
+    db.batch(stmts)
+
+
+def equity_snapshots_batch(db: D1, rows: list[list]) -> None:
+    """Flush equity snapshot inserts in minimal batched D1 statements (16 rows/stmt <= 100 params)."""
+    if not rows:
+        return
+    stmts: list[tuple[str, list]] = []
+    for chunk in _chunked(rows, 16):
+        params: list = []
+        for r in chunk:
+            params += r
+        stmts.append((
+            "insert into equity_snapshots(user_id,equity,free,unrealized_pnl,realized_today,trades_today) values "
+            + ",".join("(?,?,?,?,?,?)" for _ in chunk),
+            params,
+        ))
+    try:
+        db.batch(stmts)
+    except RuntimeError as e:
+        if "no such column: unrealized_pnl" not in str(e):
+            raise
+        _ignore_dup(db, "alter table equity_snapshots add column unrealized_pnl real not null default 0")
+        db.batch(stmts)
+
+
+def existing_user_ids(db: D1, candidate_ids: list[str]) -> set[str]:
+    """Check which candidate user ids still exist in D1 without full-scanning user table."""
+    if not candidate_ids:
+        return set()
+    stmts: list[tuple[str, list]] = []
+    for chunk in _chunked(candidate_ids, 90):
+        ph = ",".join("?" for _ in chunk)
+        stmts.append((f"select id from user where id in ({ph})", list(chunk)))
+    found: set[str] = set()
+    for res in db.batch(stmts):
+        for r in res:
+            found.add(str(r["id"]))
+    return found
+
+
 def _chunked(seq, n):
     for i in range(0, len(seq), n):
         yield seq[i:i + n]
 
 
+_state_lock = threading.Lock()
 _hydrated_users: set[tuple[str, int]] = set()
 _published_trade_sig: dict[str, dict[str, tuple]] = {}
 _notified_settled_coids: dict[str, set[str]] = {}
@@ -403,49 +515,77 @@ def hydrate_user_db(db: D1, user_id: str, db_path: Path, *, live: bool = False) 
         mark_user_ready(user_id, live=live)
         return False
 
-    trades = db.query(
-        """select client_order_id, ts, strategy, market, side, qty, price, notional,
-                  status, dry_run, realized_pnl, tds
-           from trades where user_id = ? and dry_run = ? order by ts desc limit 1000""",
-        [user_id, mode_dry_run],
-    )
-    pos_sql = (
-        """select p.strategy, p.market, p.qty, p.avg_price, p.peak_price, p.entry_ts
-           from positions p
-           where p.user_id = ? and p.qty != 0
-             and (
-               p.dry_run = 0
-               or (p.dry_run is null and exists (
-                 select 1 from trades t
-                 where t.user_id = p.user_id and t.strategy = p.strategy
-                   and t.market = p.market and t.dry_run = 0
-               ))
-             )"""
-        if live
-        else
-        """select p.strategy, p.market, p.qty, p.avg_price, p.peak_price, p.entry_ts
-           from positions p
-           where p.user_id = ? and p.qty != 0
-             and (
-               p.dry_run = 1
-               or (p.dry_run is null and not exists (
-                 select 1 from trades t
-                 where t.user_id = p.user_id and t.strategy = p.strategy
-                   and t.market = p.market and t.dry_run = 0
-               ))
-             )"""
-    )
     try:
-        positions = db.query(pos_sql, [user_id])
-    except RuntimeError as e:
-        if "no such column" not in str(e):
-            raise
-        _ensure_positions_cols(db)
-        positions = db.query(pos_sql, [user_id])
-    meta_rows = _with_engine_meta(
-        db,
-        lambda: db.query("select key, value from engine_meta where user_id = ?", [user_id]),
-    )
+        results = db.batch([
+            (
+                """select client_order_id, ts, strategy, market, side, qty, price, notional,
+                          status, dry_run, realized_pnl, tds
+                   from trades where user_id = ? and dry_run = ? order by ts desc limit 1000""",
+                [user_id, mode_dry_run],
+            ),
+            (
+                """select p.strategy, p.market, p.qty, p.avg_price, p.peak_price, p.entry_ts
+                   from positions p
+                   where p.user_id = ? and p.qty != 0
+                     and (
+                       p.dry_run = ?
+                       or (p.dry_run is null and """
+                + ("exists" if live else "not exists")
+                + """ (
+                         select 1 from trades t
+                         where t.user_id = p.user_id and t.strategy = p.strategy
+                           and t.market = p.market and t.dry_run = 0
+                       ))
+                     )""",
+                [user_id, mode_dry_run],
+            ),
+            ("select key, value from engine_meta where user_id = ?", [user_id]),
+        ])
+        trades, positions, meta_rows = results[0], results[1], results[2]
+    except RuntimeError:
+        trades = db.query(
+            """select client_order_id, ts, strategy, market, side, qty, price, notional,
+                      status, dry_run, realized_pnl, tds
+               from trades where user_id = ? and dry_run = ? order by ts desc limit 1000""",
+            [user_id, mode_dry_run],
+        )
+        pos_sql = (
+            """select p.strategy, p.market, p.qty, p.avg_price, p.peak_price, p.entry_ts
+               from positions p
+               where p.user_id = ? and p.qty != 0
+                 and (
+                   p.dry_run = 0
+                   or (p.dry_run is null and exists (
+                     select 1 from trades t
+                     where t.user_id = p.user_id and t.strategy = p.strategy
+                       and t.market = p.market and t.dry_run = 0
+                   ))
+                 )"""
+            if live
+            else
+            """select p.strategy, p.market, p.qty, p.avg_price, p.peak_price, p.entry_ts
+               from positions p
+               where p.user_id = ? and p.qty != 0
+                 and (
+                   p.dry_run = 1
+                   or (p.dry_run is null and not exists (
+                     select 1 from trades t
+                     where t.user_id = p.user_id and t.strategy = p.strategy
+                       and t.market = p.market and t.dry_run = 0
+                   ))
+                 )"""
+        )
+        try:
+            positions = db.query(pos_sql, [user_id])
+        except RuntimeError as e:
+            if "no such column" not in str(e):
+                raise
+            _ensure_positions_cols(db)
+            positions = db.query(pos_sql, [user_id])
+        meta_rows = _with_engine_meta(
+            db,
+            lambda: db.query("select key, value from engine_meta where user_id = ?", [user_id]),
+        )
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = db_path.with_suffix(".db.tmp")
@@ -530,21 +670,22 @@ def hydrate_user_db(db: D1, user_id: str, db_path: Path, *, live: bool = False) 
         os.chmod(tmp, 0o600)
     os.replace(tmp, db_path)
 
-    sig_map = _published_trade_sig.setdefault(user_id, {})
-    notified = _notified_settled_coids.setdefault(user_id, set())
-    for t in trades:
-        sig_map[t["client_order_id"]] = _trade_sig(t)
-        if t["status"] in ("placed", "dry_run"):
-            notified.add(t["client_order_id"])
-    _last_positions_sig[user_id] = _positions_sig([
-        {"strategy": p["strategy"], "market": p["market"], "qty": p["qty"],
-         "avg_price": p["avg_price"],
-         "peak_price": float(p.get("peak_price") or p["avg_price"]),
-         "entry_ts": int(p.get("entry_ts") or 0)}
-        for p in positions
-    ], mode_dry_run)
-    _last_meta_sig[user_id] = tuple(sorted((m["key"], str(m["value"])) for m in meta_rows))
-    mark_user_ready(user_id, live=live)
+    with _state_lock:
+        sig_map = _published_trade_sig.setdefault(user_id, {})
+        notified = _notified_settled_coids.setdefault(user_id, set())
+        for t in trades:
+            sig_map[t["client_order_id"]] = _trade_sig(t)
+            if t["status"] in ("placed", "dry_run"):
+                notified.add(t["client_order_id"])
+        _last_positions_sig[user_id] = _positions_sig([
+            {"strategy": p["strategy"], "market": p["market"], "qty": p["qty"],
+             "avg_price": p["avg_price"],
+             "peak_price": float(p.get("peak_price") or p["avg_price"]),
+             "entry_ts": int(p.get("entry_ts") or 0)}
+            for p in positions
+        ], mode_dry_run)
+        _last_meta_sig[user_id] = tuple(sorted((m["key"], str(m["value"])) for m in meta_rows))
+        _hydrated_users.add((user_id, mode_dry_run))
     logging.getLogger("store").info(
         "hydrated %s (live=%s) from D1: %d orders, %d positions, %d meta keys",
         user_id[:8], live, len(trades), len(positions), len(meta_rows),
@@ -553,15 +694,17 @@ def hydrate_user_db(db: D1, user_id: str, db_path: Path, *, live: bool = False) 
 
 
 def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
-            equity: dict, meta: dict[str, float] | None = None, *, live: bool = False) -> None:
+            equity: dict, meta: dict[str, float] | None = None, *, live: bool = False,
+            collect_snapshots: list[list] | None = None) -> None:
     """Upsert the read model from a user's engine SQLite projection.
     Chunked to stay strictly <= 100 D1 bound parameters per statement."""
     global _last_prune_at
 
     mode_dry_run = 0 if live else 1
-    sig_map = _published_trade_sig.setdefault(user_id, {})
-    notified = _notified_settled_coids.setdefault(user_id, set())
-    pending_trades = [t for t in trades if sig_map.get(t["coid"]) != _trade_sig(t)]
+    with _state_lock:
+        sig_map = _published_trade_sig.setdefault(user_id, {})
+        notified = _notified_settled_coids.setdefault(user_id, set())
+        pending_trades = [t for t in trades if sig_map.get(t["coid"]) != _trade_sig(t)]
     notify_candidates: list[dict] = []
 
     # 14 bound params per row -> max 7 rows/batch = 98 params (<= 100 D1 limit).
@@ -581,23 +724,28 @@ def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
               "tds=excluded.tds",
             params,
         )
-        for t in batch:
-            sig_map[t["coid"]] = _trade_sig(t)
-            if t["status"] in ("placed", "dry_run") and t["coid"] not in notified:
-                notify_candidates.append(t)
-                notified.add(t["coid"])
-    if len(sig_map) > 1000:
-        _published_trade_sig[user_id] = {t["coid"]: _trade_sig(t) for t in trades}
-        _notified_settled_coids[user_id] = {
-            t["coid"] for t in trades if t["status"] in ("placed", "dry_run")
-        }
+        with _state_lock:
+            for t in batch:
+                sig_map[t["coid"]] = _trade_sig(t)
+                if t["status"] in ("placed", "dry_run") and t["coid"] not in notified:
+                    notify_candidates.append(t)
+                    notified.add(t["coid"])
+    with _state_lock:
+        if len(sig_map) > 1000:
+            _published_trade_sig[user_id] = {t["coid"]: _trade_sig(t) for t in trades}
+            _notified_settled_coids[user_id] = {
+                t["coid"] for t in trades if t["status"] in ("placed", "dry_run")
+            }
 
     if notify_candidates:
         _notify_trades(user_id, notify_candidates)
 
     sig = _positions_sig(positions, mode_dry_run)
-    # Never wipe D1 positions if this user's local DB wasn't hydrated yet.
-    if _last_positions_sig.get(user_id) != sig and (positions or (user_id, mode_dry_run) in _hydrated_users):
+    with _state_lock:
+        pos_changed = _last_positions_sig.get(user_id) != sig and (
+            bool(positions) or (user_id, mode_dry_run) in _hydrated_users
+        )
+    if pos_changed:
         def _upsert_positions() -> None:
             # 8 bound params per row -> max 12 rows/batch = 96 params (<= 100 D1 limit).
             for batch in _chunked(positions, 12):
@@ -638,11 +786,14 @@ def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
                     "delete from positions where user_id = ? and strategy = ? and market = ?",
                     [user_id, row["strategy"], row["market"]],
                 )
-        _last_positions_sig[user_id] = sig
+        with _state_lock:
+            _last_positions_sig[user_id] = sig
 
     if meta is not None:
         meta_sig = tuple(sorted((str(k), str(v)) for k, v in meta.items()))
-        if _last_meta_sig.get(user_id) != meta_sig:
+        with _state_lock:
+            meta_changed = _last_meta_sig.get(user_id) != meta_sig
+        if meta_changed:
             items = list(meta.items())
             # Upsert first, then delete stale keys so D1 never observes an empty gap.
             for batch in _chunked(items, 30):
@@ -673,26 +824,40 @@ def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
                             [user_id, k],
                         ),
                     )
-            _last_meta_sig[user_id] = meta_sig
+            with _state_lock:
+                _last_meta_sig[user_id] = meta_sig
 
-    if _should_write_equity(user_id, equity):
-        _insert_equity_snapshot(db, [
+    with _state_lock:
+        write_eq = _should_write_equity(user_id, equity)
+        if write_eq:
+            _last_equity_state[user_id] = (
+                float(equity["equity"]),
+                float(equity["unrealized_pnl"]),
+                int(equity["trades_today"]),
+                time.monotonic(),
+            )
+    if write_eq:
+        snap_row = [
             user_id, equity["equity"], equity["free"], equity["unrealized_pnl"],
             equity["realized_today"], equity["trades_today"],
-        ])
-        _last_equity_state[user_id] = (
-            float(equity["equity"]),
-            float(equity["unrealized_pnl"]),
-            int(equity["trades_today"]),
-            time.monotonic(),
-        )
+        ]
+        if collect_snapshots is not None:
+            with _state_lock:
+                collect_snapshots.append(snap_row)
+        else:
+            _insert_equity_snapshot(db, snap_row)
 
+    do_prune = False
     now_mono = time.monotonic()
-    if now_mono - _last_prune_at >= 86_400:
-        _last_prune_at = now_mono
+    with _state_lock:
+        if now_mono - _last_prune_at >= 86_400:
+            _last_prune_at = now_mono
+            do_prune = True
+    if do_prune:
         try:
             db.query(
-                "delete from equity_snapshots where ts < datetime('now', ?)",
+                "delete from equity_snapshots where id in ("
+                "select id from equity_snapshots where ts < datetime('now', ?) limit 5000)",
                 [f"-{_EQUITY_RETENTION_DAYS} days"],
             )
         except Exception as e:

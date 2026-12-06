@@ -32,7 +32,15 @@ _cache: dict | None = None
 
 
 def params() -> dict:
-    """Cached costs config (file read once). The exchange's defaults fill any missing key."""
+    """Cached costs config. Honors multi-tenant TenantCtx when running in supervisor pool."""
+    from . import tenant
+    ctx = tenant.current()
+    if ctx is not None:
+        if ctx.costs_params is None:
+            c = (ctx.cfg or {}).get("costs", {}) or {}
+            base = EXCHANGE_DEFAULTS.get(config.exchange(ctx.cfg), _DEFAULTS)
+            ctx.costs_params = {**base, **c}
+        return ctx.costs_params
     global _cache
     if _cache is None:
         try:

@@ -37,6 +37,13 @@ import store
 
 REPO = Path(__file__).resolve().parents[2]   # strattice/worker -> strattice -> repo root
 sys.path.insert(0, str(REPO))  # so `bot.*` (repo-root package) is importable below
+from bot import (  # noqa: E402
+    audit as bot_audit,
+    candles as bot_candles,
+    engine as bot_engine,
+    feeds as bot_feeds,
+    tenant as bot_tenant,
+)
 from bot.client import ExchangeError, make_client, signed_proxies_from_env  # noqa: E402
 from bot.reliability import register_secrets, scrub  # noqa: E402
 
@@ -45,6 +52,10 @@ load_dotenv(REPO / "strattice" / ".env")
 load_dotenv(REPO / ".env")  # fall back to repo .env if present
 POLL = max(10, int(os.getenv("SUPERVISOR_POLL", "60")))
 HEALTHZ_PORT = int(os.getenv("HEALTHZ_PORT", "8080"))
+SUPERVISOR_MODE = os.getenv("SUPERVISOR_MODE", "inproc").lower()
+SHARD_ID = max(0, int(os.getenv("SHARD_ID", "0")))
+SHARD_TOTAL = max(1, int(os.getenv("SHARD_TOTAL", "1")))
+MAX_WORKERS = max(1, int(os.getenv("MAX_WORKERS", "16")))
 _EXCHANGE_NAME = {"coindcx": "CoinDCX", "binance": "Binance"}
 _UID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _OWNER_ID = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
@@ -85,7 +96,12 @@ def _starting_equity(exchange: str | None) -> float:
 
 
 _procs: dict[str, dict] = {}  # uid -> {"proc": Popen, "hash": str, "live": bool, "held": bool}
+_engines: dict[str, dict] = {}  # uid -> {"engine": Engine, "hash": str, "live": bool, "cfg": dict, "db": Path, "last_error": str | None}
+_engines_lock = threading.Lock()
+_cfg_hashes: dict[str, str] = {}
 _live_clients: dict[tuple[str, str, str], object] = {}  # (uid, exchange, cred_fp) -> client
+_public_clients: dict[str, object] = {}  # exchange -> shared read-only client
+_public_clients_lock = threading.Lock()
 
 _CRASH_WINDOW = 600.0
 _CRASH_LIMIT = 5
@@ -211,8 +227,29 @@ def _stop(proc: subprocess.Popen, deadline_s: float = 10.0) -> None:
             pass
 
 
+def _public_client_for(exchange: str):
+    ex = (exchange or "coindcx").lower()
+    with _public_clients_lock:
+        c = _public_clients.get(ex)
+        if c is None:
+            c = _public_clients[ex] = make_client(ex, key="", secret="")
+        return c
+
+
+def _engine_count() -> int:
+    if SUPERVISOR_MODE == "inproc":
+        with _engines_lock:
+            return len(_engines)
+    return sum(1 for e in _procs.values() if e["proc"].poll() is None)
+
+
 def _stop_all(grace_s: float = 15.0) -> None:
     """Stop every managed engine in parallel so graceful shutdown fits Vercel's SIGTERM window."""
+    _cfg_hashes.clear()
+    with _engines_lock:
+        inproc_dbs = [_engines.pop(uid)["db"] for uid in list(_engines)]
+    for db in inproc_dbs:
+        bot_audit.close_tenant_db(db)
     entries = [(_procs.pop(uid)["proc"]) for uid in list(_procs)]
     running = [p for p in entries if p.poll() is None]
     if not running:
@@ -237,7 +274,6 @@ def _stop_all(grace_s: float = 15.0) -> None:
                 pass
 
 
-_price_clients: dict[str, object] = {}
 _PRICE_TTL = 20.0
 _price_cache: dict[tuple[str, str], tuple[float | None, float]] = {}
 _price_lock = threading.Lock()
@@ -250,9 +286,7 @@ def _mark_price(pair: str, exchange: str = "coindcx") -> float | None:
         hit = _price_cache.get(key)
         if hit is not None and now - hit[1] < _PRICE_TTL:
             return hit[0]
-        client = _price_clients.get(exchange)
-        if client is None:
-            client = _price_clients[exchange] = make_client(exchange, key="", secret="")
+    client = _public_client_for(exchange)
     price = None
     for interval in ("1m", "15m", "1d"):
         try:
@@ -268,11 +302,12 @@ def _mark_price(pair: str, exchange: str = "coindcx") -> float | None:
     return price
 
 
-def _prefetch_mark_prices(items: list[tuple[str, Path, dict, str]]) -> None:
+def _prefetch_mark_prices(items: list[tuple[str, Path, dict, str, str]]) -> None:
     """Warm mark-price cache once per unique (exchange, market) on the main thread
     before the publish pool runs, preventing concurrent Session races and request stampedes."""
     pairs: set[tuple[str, str]] = set()
-    for _, db, u, _ in items:
+    now = time.monotonic()
+    for _, db, u, _, _ in items:
         if not db.exists():
             continue
         ex = u.get("exchange") or "coindcx"
@@ -280,6 +315,10 @@ def _prefetch_mark_prices(items: list[tuple[str, Path, dict, str]]) -> None:
             con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)
             try:
                 for (mkt,) in con.execute("select distinct market from positions where qty != 0"):
+                    with _price_lock:
+                        hit = _price_cache.get((ex, mkt))
+                        if hit is not None and now - hit[1] < _PRICE_TTL and hit[0] is not None:
+                            continue
                     pairs.add((ex, mkt))
             finally:
                 con.close()
@@ -339,15 +378,72 @@ def _live_book(u: dict, quote: str, car: float, cred_fp: str) -> tuple[float | N
             if msg.startswith(("401", "403")):
                 return None, cred_error_msg(ex)
             if msg.startswith("451"):
-                return None, "Binance API geo-blocked from current server region — contact support."
+                return None, "Binance API geo-blocked from current server region - contact support."
         return None, None
+
+
+def _project_con(con: sqlite3.Connection, u: dict, quote: str,
+                 cred_fp: str) -> tuple[list[dict], list[dict], dict, dict[str, float] | None, str | None]:
+    """Read an open engine SQLite connection into (trades, positions, equity, meta, cred_error)."""
+    live = _effective_live(u)
+    mode_dry = 0 if live else 1
+    orders = con.execute(
+        """select client_order_id,strategy,market,side,qty,price,notional,status,
+                  dry_run,realized_pnl,tds,ts from orders
+           where dry_run=? order by ts desc limit 200""",
+        (mode_dry,),
+    ).fetchall()
+    trades = [{
+        "coid": o["client_order_id"], "strategy": o["strategy"], "market": o["market"],
+        "side": o["side"], "qty": o["qty"], "price": o["price"], "notional": o["notional"],
+        "status": o["status"], "dry_run": bool(o["dry_run"]),
+        "pnl": o["realized_pnl"], "tds": o["tds"], "ts": o["ts"],
+    } for o in orders]
+    pos = [dict(p) for p in con.execute(
+        "select strategy,market,qty,avg_price,peak_price,entry_ts from positions where qty != 0"
+    ).fetchall()]
+    meta = {r["key"]: float(r["value"]) for r in con.execute("select key, value from meta")}
+    agg = con.execute(
+        "select coalesce(sum(realized_pnl),0) pnl, coalesce(sum(tds),0) tds "
+        "from orders where status in ('placed','dry_run') and dry_run=?",
+        (mode_dry,),
+    ).fetchone()
+    total_realized = agg["pnl"]
+    total_tds = agg["tds"]
+    car = con.execute(
+        "select coalesce(sum(abs(qty)*avg_price),0) v from positions").fetchone()["v"]
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = con.execute(
+        """select count(*) n, coalesce(sum(realized_pnl),0) p from orders
+           where status in ('placed','dry_run') and dry_run=? and substr(ts,1,10)=?""",
+        (mode_dry, day),
+    ).fetchone()
+    book, cred_error = _live_book(u, quote, car, cred_fp) if live else (None, None)
+    raw_equity = (
+        book
+        if book is not None
+        else (_starting_equity(u.get("exchange")) + total_realized - total_tds)
+    )
+    book_equity = raw_equity - car
+    equity = {"equity": book_equity, "free": book_equity,
+              "unrealized_pnl": _unrealized_pnl(pos, u.get("exchange") or "coindcx"),
+              "realized_today": today["p"], "trades_today": today["n"]}
+    if pos:
+        print(f"[supervisor] {u['user_id'][:8]} book_equity={book_equity:.2f} "
+              f"unrealized={equity['unrealized_pnl']:.2f} car={car:.2f} "
+              f"positions={[p['market'] for p in pos]}", file=sys.stderr)
+    return trades, [{
+        "strategy": p["strategy"], "market": p["market"],
+        "qty": p["qty"], "avg_price": p["avg_price"],
+        "peak_price": float(p.get("peak_price") or p["avg_price"]),
+        "entry_ts": int(p.get("entry_ts") or 0),
+    } for p in pos], equity, meta, cred_error
 
 
 def _project(db: Path, u: dict, quote: str,
              cred_fp: str) -> tuple[list[dict], list[dict], dict, dict[str, float] | None, str | None]:
     """Read a user's engine SQLite (read-only) into (trades, positions, equity, meta, cred_error)."""
     live = _effective_live(u)
-    mode_dry = 0 if live else 1
     if not db.exists():
         book, cred_error = _live_book(u, quote, 0.0, cred_fp) if live else (None, None)
         eq = book if book is not None else _starting_equity(u.get("exchange"))
@@ -356,81 +452,164 @@ def _project(db: Path, u: dict, quote: str,
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
     con.row_factory = sqlite3.Row
     try:
-        orders = con.execute(
-            """select client_order_id,strategy,market,side,qty,price,notional,status,
-                      dry_run,realized_pnl,tds,ts from orders
-               where dry_run=? order by ts desc limit 200""",
-            (mode_dry,),
-        ).fetchall()
-        trades = [{
-            "coid": o["client_order_id"], "strategy": o["strategy"], "market": o["market"],
-            "side": o["side"], "qty": o["qty"], "price": o["price"], "notional": o["notional"],
-            "status": o["status"], "dry_run": bool(o["dry_run"]),
-            "pnl": o["realized_pnl"], "tds": o["tds"], "ts": o["ts"],
-        } for o in orders]
-        pos = [dict(p) for p in con.execute(
-            "select strategy,market,qty,avg_price,peak_price,entry_ts from positions where qty != 0"
-        ).fetchall()]
-        meta = {r["key"]: float(r["value"]) for r in con.execute("select key, value from meta")}
-        agg = con.execute(
-            "select coalesce(sum(realized_pnl),0) pnl, coalesce(sum(tds),0) tds "
-            "from orders where status in ('placed','dry_run') and dry_run=?",
-            (mode_dry,),
-        ).fetchone()
-        total_realized = agg["pnl"]
-        total_tds = agg["tds"]
-        car = con.execute(
-            "select coalesce(sum(abs(qty)*avg_price),0) v from positions").fetchone()["v"]
-        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        today = con.execute(
-            """select count(*) n, coalesce(sum(realized_pnl),0) p from orders
-               where status in ('placed','dry_run') and dry_run=? and substr(ts,1,10)=?""",
-            (mode_dry, day),
-        ).fetchone()
-        book, cred_error = _live_book(u, quote, car, cred_fp) if live else (None, None)
-        raw_equity = (
-            book
-            if book is not None
-            else (_starting_equity(u.get("exchange")) + total_realized - total_tds)
-        )
-        book_equity = raw_equity - car
-        equity = {"equity": book_equity, "free": book_equity,
-                  "unrealized_pnl": _unrealized_pnl(pos, u.get("exchange") or "coindcx"),
-                  "realized_today": today["p"], "trades_today": today["n"]}
-        if pos:
-            print(f"[supervisor] {u['user_id'][:8]} book_equity={book_equity:.2f} "
-                  f"unrealized={equity['unrealized_pnl']:.2f} car={car:.2f} "
-                  f"positions={[p['market'] for p in pos]}", file=sys.stderr)
-        return trades, [{
-            "strategy": p["strategy"], "market": p["market"],
-            "qty": p["qty"], "avg_price": p["avg_price"],
-            "peak_price": float(p.get("peak_price") or p["avg_price"]),
-            "entry_ts": int(p.get("entry_ts") or 0),
-        } for p in pos], equity, meta, cred_error
+        return _project_con(con, u, quote, cred_fp)
     finally:
         con.close()
 
 
-def _publish_one(uid: str, db: Path, u: dict, quote: str, cred_fp: str) -> tuple[str, Exception | None]:
+def _prefetch_shared_candles(specs: list[tuple[str, dict, dict, Path, str, str]]) -> dict[tuple[str, str, str], list[dict] | None]:
+    """Fetch and validate unique (exchange, market, interval) series once per tick on the main thread.
+    Also warms the mark-price cache from the latest bar close."""
+    reqs: dict[tuple[str, str, str], int] = {}
+    fallback_enabled: dict[tuple[str, str, str], bool] = {}
+    for _, _, cfg, _, _, _ in specs:
+        ex = (cfg.get("exchange") or "coindcx").lower()
+        ecfg = cfg.get("engine") or {}
+        interval = ecfg.get("candle_interval", "1d")
+        limit = int(ecfg.get("candle_limit", 250))
+        fb = bool((ecfg.get("feeds") or {}).get("binance_fallback", True)) and ex != "binance"
+        for s in cfg.get("strategies", []):
+            mkt = s.get("market")
+            if not mkt:
+                continue
+            k = (ex, mkt, interval)
+            reqs[k] = max(reqs.get(k, 0), limit)
+            if fb:
+                fallback_enabled[k] = True
+        btc_f = (cfg.get("portfolio") or {}).get("btc_regime_filter") or {}
+        if btc_f.get("enabled", False):
+            bm = str(btc_f.get("market", "I-BTC_INR"))
+            k = (ex, bm, interval)
+            reqs[k] = max(reqs.get(k, 0), limit)
+            if fb:
+                fallback_enabled[k] = True
+
+    shared: dict[tuple[str, str, str], list[dict] | None] = {}
+    warmed_ex: set[str] = set()
+    now_ms = int(time.time() * 1000)
+    now_mono = time.monotonic()
+    for (ex, mkt, interval), limit in reqs.items():
+        interval_ms = bot_engine._INTERVAL_MS.get(interval, 86_400_000)
+        try:
+            client = _public_client_for(ex)
+            if ex not in warmed_ex and hasattr(client, "markets"):
+                warmed_ex.add(ex)
+                try:
+                    client.markets()
+                except Exception as me:
+                    print(f"[supervisor] markets warm failed for {ex}: {scrub(str(me))}",
+                          file=sys.stderr)
+            bars = client.candles(mkt, interval, limit)
+            rep = bot_candles.validate(bars, interval_ms, now_ms=now_ms)
+            if not rep.ok and fallback_enabled.get((ex, mkt, interval)) and bot_feeds.can_substitute(mkt):
+                alt = bot_feeds.fetch_reference(mkt, interval, limit)
+                if alt:
+                    rep_alt = bot_candles.validate(alt, interval_ms, now_ms=now_ms)
+                    if rep_alt.ok:
+                        rep = rep_alt
+            valid_bars = rep.bars if rep.ok else None
+            shared[(ex, mkt, interval)] = valid_bars
+            if valid_bars:
+                with _price_lock:
+                    _price_cache[(ex, mkt)] = (float(valid_bars[-1]["close"]), now_mono)
+        except Exception as e:
+            print(f"[supervisor] shared candle fetch failed for {ex}:{mkt}@{interval}: {scrub(str(e))}",
+                  file=sys.stderr)
+            shared[(ex, mkt, interval)] = None
+    return shared
+
+
+def _run_inproc_user(
+    uid: str,
+    u: dict,
+    cfg: dict,
+    db: Path,
+    cred_fp: str,
+    h: str,
+    shared_candles: dict[tuple[str, str, str], list[dict] | None],
+    signal_memo: tuple[dict, threading.Lock],
+) -> tuple[str, Exception | None, tuple | None]:
+    effective_live = _effective_live(u)
+    ex = u.get("exchange") or "coindcx"
+    with bot_tenant.use_tenant(bot_tenant.TenantCtx(
+        user_id=uid,
+        cfg=cfg,
+        db_path=db,
+        live=effective_live,
+        exchange=ex,
+        api_key=u["api_key"],
+        secret=u["secret"],
+    )):
+        try:
+            with _engines_lock:
+                entry = _engines.get(uid)
+            if entry is None or entry["hash"] != h or entry["live"] != effective_live or entry["db"] != db:
+                client = _live_client_for(u, cred_fp) if effective_live else _public_client_for(ex)
+                bot_audit.init()
+                eng = bot_engine.Engine(cfg, client=client)
+                entry = {
+                    "engine": eng,
+                    "hash": h,
+                    "live": effective_live,
+                    "cfg": cfg,
+                    "db": db,
+                    "last_error": None,
+                }
+                with _engines_lock:
+                    _engines[uid] = entry
+            else:
+                eng = entry["engine"]
+                eng.cfg = cfg
+
+            if eng.risk.kill_switch_active():
+                eng.executor.kill()
+                entry["last_error"] = "halted by kill switch"
+            else:
+                eng.run_once(shared_candles=shared_candles, signal_memo=signal_memo)
+                entry["last_error"] = None
+            with bot_audit._tx() as con:
+                projected = _project_con(con, u, cfg["quote_currency"], cred_fp)
+            return uid, None, projected
+        except Exception as e:
+            err_s = scrub(str(e))
+            with _engines_lock:
+                if uid in _engines:
+                    _engines[uid]["last_error"] = err_s
+            return uid, e, None
+
+
+def _publish_one(uid: str, db: Path, u: dict, quote: str, cred_fp: str,
+                 collect_snapshots: list[list] | None = None,
+                 projected: tuple | None = None) -> tuple[str, Exception | None, str | None]:
     try:
         live = _effective_live(u)
         db_client = _thread_db()
-        trades, positions, equity, meta, cred_error = _project(db, u, quote, cred_fp)
-        store.publish(db_client, uid, trades, positions, equity, meta=meta, live=live)
-        entry = _procs.get(uid)
-        rc = entry["proc"].poll() if entry else None
-        if entry and rc is not None and entry.get("held"):
-            hold = _crash_holding(uid)
-            err = (f"engine crash-looping (rc={rc}); respawn held for ~{hold:.0f}s "
-                   "- check the bot log")
-        elif entry and rc is not None:
-            err = f"engine exited rc={rc}"
+        if projected is None:
+            trades, positions, equity, meta, cred_error = _project(db, u, quote, cred_fp)
         else:
-            err = cred_error
-        store.heartbeat(db_client, uid, err)
-        return uid, None
+            trades, positions, equity, meta, cred_error = projected
+        store.publish(
+            db_client, uid, trades, positions, equity,
+            meta=meta, live=live, collect_snapshots=collect_snapshots,
+        )
+        if SUPERVISOR_MODE == "inproc":
+            with _engines_lock:
+                eng_err = (_engines.get(uid) or {}).get("last_error")
+            err = cred_error or eng_err
+        else:
+            entry = _procs.get(uid)
+            rc = entry["proc"].poll() if entry else None
+            if entry and rc is not None and entry.get("held"):
+                hold = _crash_holding(uid)
+                err = (f"engine crash-looping (rc={rc}); respawn held for ~{hold:.0f}s "
+                       "- check the bot log")
+            elif entry and rc is not None:
+                err = f"engine exited rc={rc}"
+            else:
+                err = cred_error
+        return uid, None, err
     except Exception as e:
-        return uid, e
+        return uid, e, None
 
 
 _last_publish_args: list[tuple[str, Path, dict, str, str]] = []
@@ -440,32 +619,50 @@ _pool: ThreadPoolExecutor | None = None
 def _get_pool() -> ThreadPoolExecutor:
     global _pool
     if _pool is None:
-        _pool = ThreadPoolExecutor(max_workers=8)
+        _pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
     return _pool
 
 
-def _flush_publish(conn, items: list[tuple[str, Path, dict, str, str]]) -> None:
+def _flush_publish(conn, items: list[tuple[str, Path, dict, str, str]],
+                   pre_projected: dict[str, tuple] | None = None) -> None:
     if not items:
         return
-    _prefetch_mark_prices(items)
+    if pre_projected is None:
+        _prefetch_mark_prices(items)
     pool = _get_pool()
-    futures = [pool.submit(_publish_one, uid, db, u, quote, cred_fp)
-               for uid, db, u, quote, cred_fp in items]
+    collected_snapshots: list[list] = []
+    collected_heartbeats: list[tuple[str, str | None]] = []
+    futures = [
+        pool.submit(
+            _publish_one, uid, db, u, quote, cred_fp,
+            collected_snapshots,
+            pre_projected.get(uid) if pre_projected is not None else None,
+        )
+        for uid, db, u, quote, cred_fp in items
+    ]
     for fut in as_completed(futures):
-        uid, err = fut.result()
-        if err is not None:
-            print(f"[supervisor] publish error for {uid[:8]}: {scrub(str(err))}", file=sys.stderr)
-            try:
-                store.heartbeat(conn, uid, "Sync error — retrying on next poll.")
-            except Exception:
-                pass
+        uid, exc, hb_err = fut.result()
+        if exc is not None:
+            print(f"[supervisor] publish error for {uid[:8]}: {scrub(str(exc))}", file=sys.stderr)
+            collected_heartbeats.append((uid, "Sync error - retrying on next poll."))
+        else:
+            collected_heartbeats.append((uid, hb_err))
+    try:
+        store.equity_snapshots_batch(conn, collected_snapshots)
+    except Exception as e:
+        print(f"[supervisor] equity snapshots batch error: {scrub(str(e))}", file=sys.stderr)
+    try:
+        store.heartbeats_batch(conn, collected_heartbeats)
+    except Exception as e:
+        print(f"[supervisor] heartbeats batch error: {scrub(str(e))}", file=sys.stderr)
 
 
 def _reconcile(conn) -> None:
     global _last_publish_args
-    users = store.active_users(conn)
+    users = store.active_users(conn, shard_id=SHARD_ID, shard_total=SHARD_TOTAL)
     desired = set()
-    to_publish: list[tuple[str, Path, dict, str, str]] = []
+    specs: list[tuple[str, dict, dict, Path, str, str]] = []
+    hydrate_tasks: list[tuple[str, Path, bool]] = []
     for u in users:
         uid = u["user_id"]
         try:
@@ -484,72 +681,127 @@ def _reconcile(conn) -> None:
         effective_live = _effective_live(u)
         db_name = "bot_live.db" if effective_live else "bot_dry.db"
         cfg_path, db, log = d / "config.yaml", d / db_name, d / "bot.log"
-        dumped = yaml.safe_dump(cfg, sort_keys=False)
-        config_gen.write_config(cfg_path, cfg, dumped)
         cred_fp = hashlib.sha256(f"{u['api_key']}:{u['secret']}".encode()).hexdigest()
-        h = hashlib.sha256((dumped + str(effective_live) + cred_fp).encode()).hexdigest()
+        cfg_sig = json.dumps(cfg, sort_keys=True, separators=(",", ":"))
+        h = hashlib.sha256((cfg_sig + str(effective_live) + cred_fp).encode()).hexdigest()
+        if _cfg_hashes.get(uid) != h or not cfg_path.exists():
+            dumped = yaml.safe_dump(cfg, sort_keys=False)
+            config_gen.write_config(cfg_path, cfg, dumped)
+            _harden_perms(d)
+            _cfg_hashes[uid] = h
 
-        # Ephemeral-disk durability: restore mode-specific bot DB from D1 BEFORE spawning engine.
         if not db.exists():
-            try:
-                store.hydrate_user_db(conn, uid, db, live=effective_live)
-            except Exception as e:
-                print(f"[supervisor] hydration failed for {uid[:8]}: {scrub(str(e))}", file=sys.stderr)
-                continue
+            hydrate_tasks.append((uid, db, effective_live))
         else:
             store.mark_user_ready(uid, live=effective_live)
+        specs.append((uid, u, cfg, db, cred_fp, h))
 
-        cur = _procs.get(uid)
-        alive = bool(cur) and cur["proc"].poll() is None
-        changed = bool(cur) and cur["hash"] != h
-        if changed:
-            _crash_reset(uid)
-        if not alive or changed:
-            respawn = True
-            if cur and not alive and not changed:
-                if _crash_holding(uid) > 0:
-                    respawn = False
-                else:
-                    _crash_note_exit(uid)
-                    respawn = _crash_holding(uid) == 0
-            if respawn:
-                config_only = bool(cur) and alive and cur.get("live") == effective_live
-                if cur:
-                    _stop(cur["proc"])
-                _procs[uid] = {
-                    "proc": _spawn(u, cfg_path, db, log, suppress_start_alert=config_only),
-                    "hash": h,
-                    "live": effective_live,
-                    "held": False,
-                }
-                print(f"[supervisor] (re)started engine for {uid} (exchange={cfg['exchange']} "
-                      f"tier={u['tier']} live={effective_live} quiet_start={config_only})")
-            else:
-                cur["held"] = True
+    failed_hydrate: set[str] = set()
+    if hydrate_tasks:
+        pool = _get_pool()
+        hfuts = {
+            pool.submit(store.hydrate_user_db, _thread_db(), uid, db, live=is_live): uid
+            for uid, db, is_live in hydrate_tasks
+        }
+        for fut, uid in hfuts.items():
+            try:
+                fut.result()
+            except Exception as e:
+                print(f"[supervisor] hydration failed for {uid[:8]}: {scrub(str(e))}", file=sys.stderr)
+                failed_hydrate.add(uid)
 
-        _harden_perms(d)
-        to_publish.append((uid, db, u, cfg["quote_currency"], cred_fp))
+    ready_specs = [sp for sp in specs if sp[0] not in failed_hydrate]
+    to_publish: list[tuple[str, Path, dict, str, str]] = [
+        (uid, db, u, cfg["quote_currency"], cred_fp)
+        for uid, u, cfg, db, cred_fp, _ in ready_specs
+    ]
 
-    _last_publish_args = to_publish
-    _flush_publish(conn, to_publish)
-
-    for uid in list(_procs):
-        if uid not in desired:
-            _stop(_procs.pop(uid)["proc"])
+    pre_projected: dict[str, tuple] | None = None
+    if SUPERVISOR_MODE == "inproc":
+        pre_projected = {}
+        shared_candles = _prefetch_shared_candles(ready_specs)
+        signal_memo: tuple[dict, threading.Lock] = ({}, threading.Lock())
+        pool = _get_pool()
+        futs = [
+            pool.submit(_run_inproc_user, uid, u, cfg, db, cred_fp, h, shared_candles, signal_memo)
+            for uid, u, cfg, db, cred_fp, h in ready_specs
+        ]
+        for fut in as_completed(futs):
+            uid_res, err, projected = fut.result()
+            if projected is not None:
+                pre_projected[uid_res] = projected
+            if err is not None:
+                print(f"[supervisor] inproc engine error for {uid_res[:8]}: {scrub(str(err))}",
+                      file=sys.stderr)
+        with _engines_lock:
+            gone_uids = [uid for uid in _engines if uid not in desired]
+            gone_entries = [_engines.pop(uid) for uid in gone_uids]
+        for uid, entry in zip(gone_uids, gone_entries):
+            _cfg_hashes.pop(uid, None)
+            bot_audit.close_tenant_db(entry["db"])
             _crash_reset(uid)
             store.reset_user_cache(uid)
             with _live_clients_lock:
                 for k in [k for k in _live_clients if k[0] == uid]:
                     _live_clients.pop(k, None)
-            print(f"[supervisor] stopped engine for {uid} (deactivated)")
+            print(f"[supervisor] stopped inproc engine for {uid} (deactivated)")
+    else:
+        for uid, u, cfg, db, cred_fp, h in ready_specs:
+            d = db.parent
+            cfg_path, log = d / "config.yaml", d / "bot.log"
+            effective_live = _effective_live(u)
+            cur = _procs.get(uid)
+            alive = bool(cur) and cur["proc"].poll() is None
+            changed = bool(cur) and cur["hash"] != h
+            if changed:
+                _crash_reset(uid)
+            if not alive or changed:
+                respawn = True
+                if cur and not alive and not changed:
+                    if _crash_holding(uid) > 0:
+                        respawn = False
+                    else:
+                        _crash_note_exit(uid)
+                        respawn = _crash_holding(uid) == 0
+                if respawn:
+                    config_only = bool(cur) and alive and cur.get("live") == effective_live
+                    if cur:
+                        _stop(cur["proc"])
+                    _procs[uid] = {
+                        "proc": _spawn(u, cfg_path, db, log, suppress_start_alert=config_only),
+                        "hash": h,
+                        "live": effective_live,
+                        "held": False,
+                    }
+                    print(f"[supervisor] (re)started engine for {uid} (exchange={cfg['exchange']} "
+                          f"tier={u['tier']} live={effective_live} quiet_start={config_only})")
+                else:
+                    cur["held"] = True
+            _harden_perms(d)
+
+        for uid in list(_procs):
+            if uid not in desired:
+                _cfg_hashes.pop(uid, None)
+                _stop(_procs.pop(uid)["proc"])
+                _crash_reset(uid)
+                store.reset_user_cache(uid)
+                with _live_clients_lock:
+                    for k in [k for k in _live_clients if k[0] == uid]:
+                        _live_clients.pop(k, None)
+                print(f"[supervisor] stopped engine for {uid} (deactivated)")
+
+    _last_publish_args = to_publish
+    _flush_publish(conn, to_publish, pre_projected=pre_projected)
 
     # Purge local ephemeral state if any user directory belongs to a deleted user.
     if USERS_DIR.exists():
         try:
-            existing_rows = conn.query("select id from user")
-            all_user_ids = {r["id"] for r in existing_rows}
-            for entry in USERS_DIR.iterdir():
-                if entry.is_dir() and entry.name not in all_user_ids:
+            cand_dirs = [e for e in USERS_DIR.iterdir() if e.is_dir()]
+            all_user_ids = store.existing_user_ids(conn, [e.name for e in cand_dirs])
+            for entry in cand_dirs:
+                if entry.name not in all_user_ids:
+                    for dbname in ("bot_dry.db", "bot_live.db"):
+                        bot_audit.close_tenant_db(entry / dbname)
                     shutil.rmtree(entry, ignore_errors=True)
                     print(f"[supervisor] purged deleted user dir {entry.name[:8]}")
         except Exception:
@@ -566,7 +818,7 @@ def _tick(conn) -> None:
         _applied_restart_seq = control["applied_restart_seq"]
         _seq_initialized = True
     if control["desired_state"] == "paused":
-        if _procs:
+        if _procs or _engines:
             _stop_all()
             print("[supervisor] paused by admin - stopped all engines")
         store.write_status(conn, "paused", 0, _applied_restart_seq)
@@ -576,7 +828,7 @@ def _tick(conn) -> None:
         _applied_restart_seq = control["restart_seq"]
         print(f"[supervisor] restart requested (seq={_applied_restart_seq}) - recycling all engines")
     _reconcile(conn)
-    live_engines = sum(1 for e in _procs.values() if e["proc"].poll() is None)
+    live_engines = _engine_count()
     store.write_status(conn, "running", live_engines, _applied_restart_seq)
 
 
@@ -594,7 +846,7 @@ def _start_healthz() -> http.server.ThreadingHTTPServer:
                 "ok": healthy,
                 "age_s": round(age, 1),
                 "lease": _holding_lease,
-                "engines": sum(1 for e in _procs.values() if e["proc"].poll() is None),
+                "engines": _engine_count(),
             }).encode()
             self.send_response(200 if healthy else 503)
             self.send_header("Content-Type", "application/json")
@@ -630,6 +882,7 @@ def main() -> None:
         os.umask(0o077)
     register_secrets(
         os.getenv("CF_API_TOKEN", ""),
+        os.getenv("D1_GATEWAY_TOKEN", ""),
         os.getenv("ENCRYPTION_MASTER_KEY", ""),
         os.getenv("ENCRYPTION_MASTER_KEY_PREVIOUS", ""),
         os.getenv("INTERNAL_API_KEY", ""),
@@ -649,7 +902,8 @@ def main() -> None:
     try:
         while not _shutdown.is_set():
             try:
-                if not store.acquire_lease(conn, _OWNER_ID, ttl_s=lease_ttl):
+                if not store.acquire_lease(conn, _OWNER_ID, ttl_s=lease_ttl,
+                                           shard_id=SHARD_ID, shard_total=SHARD_TOTAL):
                     if _holding_lease:
                         print("[supervisor] lost leader lease - stopping engines", file=sys.stderr)
                         _stop_all()
@@ -680,7 +934,7 @@ def main() -> None:
             except Exception as e:
                 print(f"[supervisor] final flush error: {scrub(str(e))}", file=sys.stderr)
         if _holding_lease:
-            store.release_lease(conn, _OWNER_ID)
+            store.release_lease(conn, _OWNER_ID, shard_id=SHARD_ID, shard_total=SHARD_TOTAL)
         if _pool is not None:
             _pool.shutdown(wait=False)
         conn.close()

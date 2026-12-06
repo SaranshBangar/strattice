@@ -24,14 +24,27 @@ export function Nav() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!signedIn) {
+    const uid = data?.user?.id;
+    if (!signedIn || !uid) {
       setAdmin(false);
       return;
     }
+    const cacheKey = `strattice.admin.${uid}`;
+    try {
+      const cached = sessionStorage.getItem(cacheKey);
+      if (cached === "1" || cached === "0") {
+        setAdmin(cached === "1");
+        return;
+      }
+    } catch {}
     fetch("/api/admin-check", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : { admin: false }))
       .then((d: { admin?: boolean }) => {
-        if (!cancelled) setAdmin(Boolean(d?.admin));
+        const isAdm = Boolean(d?.admin);
+        try {
+          sessionStorage.setItem(cacheKey, isAdm ? "1" : "0");
+        } catch {}
+        if (!cancelled) setAdmin(isAdm);
       })
       .catch(() => {
         if (!cancelled) setAdmin(false);
@@ -47,6 +60,11 @@ export function Nav() {
 
   async function handleSignOut() {
     setOpen(false);
+    try {
+      if (data?.user?.id) {
+        sessionStorage.removeItem(`strattice.admin.${data.user.id}`);
+      }
+    } catch {}
     await signOut();
     toast("Signed out", "success");
     router.push("/");

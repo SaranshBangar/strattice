@@ -39,9 +39,8 @@ export default async function DashboardPage() {
   if (!user) redirect("/sign-in");
 
   const fy = q.financialYear();
-  // Fetch preferences alongside independent dashboard queries in one parallel batch,
-  // then load the window-bounded time series + FX conversion rate in one follow-up batch.
-  const [
+  // 2 batched D1 round trips total for the entire dashboard.
+  const {
     prefs,
     bot,
     equity,
@@ -52,24 +51,12 @@ export default async function DashboardPage() {
     strategies,
     creds,
     tax,
-  ] = await Promise.all([
-    q.getUserPrefs(user.id),
-    q.getBotState(user.id),
-    q.latestEquity(user.id),
-    q.openPositions(user.id),
-    q.recentTrades(user.id, 500),
-    q.strategyBreakdown(user.id),
-    q.tradeStats(user.id),
-    q.listStrategies(user.id),
-    q.credentialsLinked(user.id),
-    q.taxSummary(user.id, fy.startISO, fy.endISO),
-  ]);
+  } = await q.getDashboardInitial(user.id, fy);
   const win = statWindow(prefs.statWindow);
   const sinceISO = windowSinceISO(win.hours);
   const currency = prefs.currency;
-  const [series, daily, rateRaw] = await Promise.all([
-    q.equitySeries(user.id, { sinceISO }),
-    q.dailyPnl(user.id, win.days),
+  const [{ series, daily }, rateRaw] = await Promise.all([
+    q.getDashboardSeries(user.id, sinceISO, win.days),
     usdRate(currency),
   ]);
   const trendCaption =
