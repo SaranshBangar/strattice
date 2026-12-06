@@ -18,6 +18,7 @@ import {
   BRAND,
   GOLD,
   escHtml,
+  isDisallowedHost,
   renderAdminEmailHtml,
   renderAdminEmailText,
   renderWeeklyDigestHtml,
@@ -440,36 +441,20 @@ async function smtpSendBatch(
 }
 
 // ---------- HTTP providers (Resend / Brevo + Webhook) ----------
-function isPrivateResolvedIp(ip: string): boolean {
-  const normalized = ip.toLowerCase().replace(/^::ffff:/, "");
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalized);
-  if (m) {
-    const [a, b] = m.slice(1).map(Number);
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
-    );
-  }
-  return (
-    normalized === "::" ||
-    normalized === "::1" ||
-    normalized.startsWith("fe80:") ||
-    normalized.startsWith("fc") ||
-    normalized.startsWith("fd")
-  );
-}
-
-async function assertPublicDns(rawUrl: string): Promise<string> {
+export async function assertPublicDns(rawUrl: string): Promise<string> {
   const safe = validateWebhookUrl(rawUrl);
   const host = new URL(safe).hostname;
-  const resolved = await lookup(host, { all: true }).catch(() => []);
+  let resolved: { address: string }[];
+  try {
+    resolved = await lookup(host, { all: true });
+  } catch {
+    throw new Error("Could not resolve webhook host.");
+  }
+  if (!resolved.length) {
+    throw new Error("Could not resolve webhook host.");
+  }
   for (const r of resolved) {
-    if (isPrivateResolvedIp(r.address)) {
+    if (isDisallowedHost(r.address)) {
       throw new Error("Webhook host resolves to a disallowed private address.");
     }
   }

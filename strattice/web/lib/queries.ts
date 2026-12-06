@@ -214,6 +214,45 @@ export async function getCheckoutByCashfreeSub(
   );
 }
 
+/** Atomically transition a pending checkout to active, returning the claimed row once. */
+export async function claimPendingCheckout(
+  orderId: string,
+): Promise<CheckoutRow | null> {
+  return withCheckoutsTable(async () => {
+    const rows = await d1Query<CheckoutRow>(
+      `update subscription_checkouts
+       set status = 'active'
+       where cashfree_sub_id = ? and status = 'pending'
+       returning user_id, tier, status,
+                 base_amount_inr, discount_inr, expected_amount_inr, bonus_days,
+                 coupon_id, coupon_code, referral_id, referral_code`,
+      [orderId],
+    );
+    return rows[0] ?? null;
+  });
+}
+
+/** Atomically record a legacy tagged order checkout when no pending checkout row exists. */
+export async function claimLegacyOrderCheckout(args: {
+  orderId: string;
+  userId: string;
+  tier: string;
+  amountInr: number;
+}): Promise<boolean> {
+  return withCheckoutsTable(async () => {
+    const rows = await d1Query<{ cashfree_sub_id: string }>(
+      `insert into subscription_checkouts(
+         cashfree_sub_id, user_id, tier, status,
+         base_amount_inr, discount_inr, expected_amount_inr, bonus_days
+       ) values (?,?,?, 'active', ?, 0, ?, 0)
+       on conflict(cashfree_sub_id) do nothing
+       returning cashfree_sub_id`,
+      [args.orderId, args.userId, args.tier, args.amountInr, args.amountInr],
+    );
+    return rows.length > 0;
+  });
+}
+
 /** Email + name for a user, for notifications. `created_at` is unix seconds. */
 export async function getUserContact(userId: string): Promise<{
   email: string;
@@ -457,7 +496,7 @@ export async function activateSubscriptionFromWebhook(args: {
        tier=excluded.tier,
        status='active',
        cashfree_sub_id=excluded.cashfree_sub_id,
-       period_end=excluded.period_end,
+       period_end=max(coalesce(subscriptions.period_end, 0), excluded.period_end),
        last_event_ts=max(coalesce(subscriptions.last_event_ts, 0), excluded.last_event_ts),
        updated_at=datetime('now')`,
     [args.userId, args.tier, args.cashfreeSubId, args.periodEndUnix, args.eventTs],
@@ -547,22 +586,34 @@ export async function setSubscriptionStatus(
   }
 }
 
+const BILLING_EVENTS_ALTER_DDLS = [
+  "alter table billing_events add column processed_at text",
+  "alter table billing_events add column claimed_until integer",
+];
+
 async function withBillingProcessedCol<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (e) {
-    if (!String(e).includes("no such column: processed_at")) throw e;
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await d1Query("alter table billing_events add column processed_at text");
-    } catch (e2) {
-      if (!String(e2).includes("duplicate column")) throw e2;
+      return await fn();
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes("no such column:") || msg.includes("has no column named")) {
+        for (const ddl of BILLING_EVENTS_ALTER_DDLS) {
+          try {
+            await d1Query(ddl);
+          } catch (e2) {
+            if (!String(e2).includes("duplicate column")) throw e2;
+          }
+        }
+        continue;
+      }
+      throw e;
     }
-    return fn();
   }
+  return fn();
 }
 
-/** Idempotency guard for webhooks. Inserts on first sight (processed_at NULL), returns
- *  true if this event still needs processing (new OR previously failed before commit). */
+/** Atomic lease-based idempotency claim for webhooks (120s lease TTL). */
 export async function beginBillingEvent(
   eventId: string,
   userId: string | null,
@@ -570,26 +621,35 @@ export async function beginBillingEvent(
   raw: string,
 ): Promise<boolean> {
   return withBillingProcessedCol(async () => {
-    const existing = await d1First<{ processed_at: string | null }>(
-      "select processed_at from billing_events where cashfree_event_id = ?",
-      [eventId],
+    const nowSec = Math.floor(Date.now() / 1000);
+    const leaseUntil = nowSec + 120;
+    const claimed = await d1Query<{ id: string }>(
+      `insert into billing_events(id, user_id, cashfree_event_id, type, raw, processed_at, claimed_until)
+       values (?,?,?,?,?, null, ?)
+       on conflict(cashfree_event_id) do update set
+         claimed_until = excluded.claimed_until
+       where billing_events.processed_at is null
+         and (billing_events.claimed_until is null or billing_events.claimed_until < ?)
+       returning id`,
+      [randomUUID(), userId, eventId, type, raw, leaseUntil, nowSec],
     );
-    if (existing) {
-      return existing.processed_at === null;
-    }
-    await d1Query(
-      `insert into billing_events(id, user_id, cashfree_event_id, type, raw, processed_at)
-       values (?,?,?,?,?, null) on conflict(cashfree_event_id) do nothing`,
-      [randomUUID(), userId, eventId, type, raw],
-    );
-    return true;
+    return claimed.length > 0;
   });
+}
+
+export async function releaseBillingEventClaim(eventId: string): Promise<void> {
+  await withBillingProcessedCol(() =>
+    d1Query(
+      "update billing_events set claimed_until = null where cashfree_event_id = ? and processed_at is null",
+      [eventId],
+    ),
+  );
 }
 
 export async function markBillingEventProcessed(eventId: string): Promise<void> {
   await withBillingProcessedCol(() =>
     d1Query(
-      "update billing_events set processed_at = datetime('now') where cashfree_event_id = ?",
+      "update billing_events set processed_at = datetime('now'), claimed_until = null where cashfree_event_id = ?",
       [eventId],
     ),
   );
@@ -1027,7 +1087,15 @@ export interface AdminUser {
 }
 
 const NOW_S = "cast(strftime('%s','now') as integer)";
-const PAYING = `s.status = 'active' and s.cashfree_sub_id is not null and s.tier != 'free' and s.period_end is not null and s.period_end > ${NOW_S}`;
+const PAYING = `s.status = 'active' and s.tier != 'free' and s.period_end is not null and s.period_end > ${NOW_S}
+  and (
+    s.cashfree_sub_id is not null
+    or exists (
+      select 1 from subscription_checkouts sc
+      where sc.user_id = s.user_id and sc.status = 'active'
+        and coalesce(sc.expected_amount_inr, 1) > 0
+    )
+  )`;
 
 const EMAIL_SUPPRESSIONS_DDL = `create table if not exists email_suppressions (
   user_id       text primary key references user(id) on delete cascade,
@@ -1097,19 +1165,21 @@ export interface AdminStats {
   byTier: Record<string, number>;
 }
 export async function adminStats(): Promise<AdminStats> {
-  const [tot, pay, bots, trades, tiers] = await Promise.all([
-    d1First<{ n: number }>("select count(*) as n from user"),
-    d1First<{ n: number }>(
-      `select count(*) as n from subscriptions s where ${PAYING}`,
-    ),
-    d1First<{ active: number; live: number }>(
-      "select coalesce(sum(active),0) as active, coalesce(sum(case when active=1 and live=1 then 1 else 0 end),0) as live from bot_state",
-    ),
-    d1First<{ n: number }>("select count(*) as n from trades"),
-    d1Query<{ tier: string; n: number }>(
-      `select s.tier as tier, count(*) as n from subscriptions s where ${PAYING} group by s.tier`,
-    ),
-  ]);
+  const [tot, pay, bots, trades, tiers] = await withCheckoutsTable(() =>
+    Promise.all([
+      d1First<{ n: number }>("select count(*) as n from user"),
+      d1First<{ n: number }>(
+        `select count(*) as n from subscriptions s where ${PAYING}`,
+      ),
+      d1First<{ active: number; live: number }>(
+        "select coalesce(sum(active),0) as active, coalesce(sum(case when active=1 and live=1 then 1 else 0 end),0) as live from bot_state",
+      ),
+      d1First<{ n: number }>("select count(*) as n from trades"),
+      d1Query<{ tier: string; n: number }>(
+        `select s.tier as tier, count(*) as n from subscriptions s where ${PAYING} group by s.tier`,
+      ),
+    ]),
+  );
   const byTier: Record<string, number> = {};
   for (const t of tiers) byTier[t.tier] = t.n;
   return {
@@ -1777,7 +1847,7 @@ export async function getWeeklyFounderDigest(
        from subscriptions s
        where ${PAYING}`,
       [cutoff7dSql],
-    ),
+    ).catch(() => ({ totalPaying: 0, newPaying7d: 0 })),
     d1First<{ n: number }>(
       `select count(*) as n from subscriptions
        where lower(tier) != 'free' and status = 'active'

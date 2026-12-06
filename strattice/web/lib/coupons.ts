@@ -53,7 +53,7 @@ export interface CouponRedemptionRow {
   discount_inr: number;
   final_amount_inr: number;
   bonus_days: number;
-  status: "reserved" | "redeemed" | "released";
+  status: "reserved" | "redeemed" | "late_redeemed" | "released";
   reserved_until: number | null;
   created_at: string;
   completed_at: string | null;
@@ -343,7 +343,8 @@ export function validateCouponEligibility(
     const rule = c.allowed_email_domain.trim().toLowerCase();
     const email = ctx.userEmail.trim().toLowerCase();
     const domain = email.split("@")[1] ?? "";
-    const match = rule.includes("@")
+    const isExactEmail = !rule.startsWith("@") && rule.includes("@");
+    const match = isExactEmail
       ? email === rule || canonicalizeEmail(email) === canonicalizeEmail(rule)
       : domain === rule.replace(/^@+/, "");
     if (!match) {

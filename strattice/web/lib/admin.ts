@@ -2,12 +2,24 @@
 // is never bundled into public client JavaScript.
 import "server-only";
 
-export const ADMIN_EMAIL = (
-  process.env.ADMIN_EMAIL ||
-  process.env.NEXT_PUBLIC_ADMIN_EMAIL ||
-  "saranshbangad@gmail.com"
-).toLowerCase();
+export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "")
+  .trim()
+  .toLowerCase();
+
+if (
+  !ADMIN_EMAIL &&
+  process.env.NODE_ENV === "production" &&
+  process.env.NEXT_PHASE !== "phase-production-build"
+) {
+  console.warn(
+    "[config] missing ADMIN_EMAIL in production - owner console is locked",
+  );
+}
 
 export function isAdmin(email?: string | null): boolean {
-  return !!email && email.toLowerCase() === ADMIN_EMAIL;
+  return (
+    !!ADMIN_EMAIL &&
+    !!email &&
+    email.trim().toLowerCase() === ADMIN_EMAIL
+  );
 }

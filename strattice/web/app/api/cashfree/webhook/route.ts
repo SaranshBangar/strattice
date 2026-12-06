@@ -31,6 +31,12 @@ function parseEventTimeSec(body: any, headerTs: string): number {
   return Math.floor(Date.now() / 1000);
 }
 
+function parseFiniteAmount(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
 function parseNextPeriodEnd(
   body: any,
   existingEnd: number | null | undefined,
@@ -42,7 +48,7 @@ function parseNextPeriodEnd(
   if (typeof nextRaw === "string" && nextRaw) {
     const ms = Date.parse(nextRaw);
     if (Number.isFinite(ms) && ms / 1000 > nowSec) {
-      return Math.floor(ms / 1000);
+      return Math.max(existingEnd ?? 0, Math.floor(ms / 1000));
     }
   }
   return Math.max(existingEnd ?? nowSec, nowSec) + MONTH;
@@ -92,87 +98,133 @@ export async function POST(req: Request) {
     }
 
     const eventTs = parseEventTimeSec(body, ts);
-    if (T === "PAYMENT_SUCCESS_WEBHOOK") {
-      const planIdRaw =
-        checkout?.tier ?? String(orderDetails?.order_tags?.plan_id ?? "");
-      const plan = isProPlanId(planIdRaw) ? PRO_PLANS[planIdRaw] : null;
-      const payStatus = String(payObj?.payment_status ?? "").toUpperCase();
-      const payCurrency = String(payObj?.payment_currency ?? "INR").toUpperCase();
-      const payAmount = Number(payObj?.payment_amount ?? 0);
-      const expectedAmount =
-        checkout?.expected_amount_inr != null
-          ? Number(checkout.expected_amount_inr)
-          : (plan?.priceInr ?? 0);
-      const totalDurationDays =
-        (plan?.durationDays ?? 0) +
-        Math.max(0, Number(checkout?.bonus_days ?? 0));
+    try {
+      if (T === "PAYMENT_SUCCESS_WEBHOOK") {
+        const planIdRaw =
+          checkout?.tier ?? String(orderDetails?.order_tags?.plan_id ?? "");
+        const plan = isProPlanId(planIdRaw) ? PRO_PLANS[planIdRaw] : null;
+        const payStatus = String(payObj?.payment_status ?? "").toUpperCase();
+        const payCurrency = String(payObj?.payment_currency ?? "").toUpperCase();
+        const payAmount = parseFiniteAmount(payObj?.payment_amount);
+        const expectedAmount =
+          checkout?.expected_amount_inr != null
+            ? Number(checkout.expected_amount_inr)
+            : (plan?.priceInr ?? 0);
+        const totalDurationDays =
+          (plan?.durationDays ?? 0) +
+          Math.max(0, Number(checkout?.bonus_days ?? 0));
 
-      if (
-        !plan ||
-        payStatus !== "SUCCESS" ||
-        payCurrency !== "INR" ||
-        payAmount < expectedAmount
-      ) {
-        await q.markBillingEventProcessed(eventId);
-        return NextResponse.json({
-          ok: true,
-          ignored: "invalid or underpaid order",
+        if (
+          !plan ||
+          payStatus !== "SUCCESS" ||
+          payCurrency !== "INR" ||
+          payAmount === null ||
+          payAmount < expectedAmount
+        ) {
+          await q.markBillingEventProcessed(eventId);
+          return NextResponse.json({
+            ok: true,
+            ignored: "invalid or underpaid order",
+          });
+        }
+
+        const claimedCheckout = checkout
+          ? await q.claimPendingCheckout(orderId)
+          : (await q.claimLegacyOrderCheckout({
+                orderId,
+                userId,
+                tier: plan.id,
+                amountInr: expectedAmount,
+              }))
+            ? {
+                user_id: userId,
+                tier: plan.id,
+                status: "active",
+                base_amount_inr: plan.priceInr,
+                discount_inr: 0,
+                expected_amount_inr: expectedAmount,
+                bonus_days: 0,
+                coupon_id: null,
+                coupon_code: null,
+                referral_id: null,
+                referral_code: null,
+              }
+            : null;
+
+        if (claimedCheckout) {
+          const [contact, sub] = await Promise.all([
+            q.getUserContact(userId),
+            q.getSubscription(userId),
+          ]);
+          const prevSubId = sub?.cashfree_sub_id;
+          await q.activatePrepaidPassFromWebhook({
+            userId,
+            orderId,
+            durationDays: totalDurationDays,
+            eventTs,
+          });
+          if (prevSubId) {
+            after(async () => {
+              await cancelSubscription(prevSubId).catch((e) =>
+                console.error(
+                  "[billing] failed to cancel replaced recurring sub:",
+                  (e as Error).message,
+                ),
+              );
+            });
+          }
+          if (contact?.email) {
+            after(() =>
+              sendBillingEmail(contact.email, "active", `Pro (${plan.label})`),
+            );
+          }
+        }
+
+        const settlement = await settlePromoOnWebhookPayment({
+          orderId,
+          userId,
+          paidAmountInr: payAmount,
+          baseAmountInr:
+            claimedCheckout?.base_amount_inr ??
+            checkout?.base_amount_inr ??
+            plan.priceInr,
+          eventTs,
         });
-      }
-
-      const [contact, sub] = await Promise.all([
-        q.getUserContact(userId),
-        q.getSubscription(userId),
-      ]);
-      const prevSubId = sub?.cashfree_sub_id;
-      await q.activatePrepaidPassFromWebhook({
-        userId,
-        orderId,
-        durationDays: totalDurationDays,
-        eventTs,
-      });
-      const settlement = await settlePromoOnWebhookPayment({
-        orderId,
-        userId,
-        paidAmountInr: payAmount,
-        eventTs,
-      });
-      if (
-        settlement.referralRewarded?.referrerEmail &&
-        settlement.referralRewarded.bonusDays > 0
-      ) {
-        const refEmail = settlement.referralRewarded.referrerEmail;
-        const refDays = settlement.referralRewarded.bonusDays;
-        after(() =>
-          sendBillingEmail(
-            refEmail,
-            "active",
-            `Pro (+${refDays} referral bonus days)`,
-          ).catch(() => {}),
-        );
-      }
-      if (prevSubId) {
-        after(async () => {
-          await cancelSubscription(prevSubId).catch((e) =>
-            console.error(
-              "[billing] failed to cancel replaced recurring sub:",
-              (e as Error).message,
-            ),
+        if (
+          settlement.referralRewarded?.referrerEmail &&
+          settlement.referralRewarded.bonusDays > 0
+        ) {
+          const refEmail = settlement.referralRewarded.referrerEmail;
+          const refDays = settlement.referralRewarded.bonusDays;
+          after(() =>
+            sendBillingEmail(
+              refEmail,
+              "active",
+              `Pro (+${refDays} referral bonus days)`,
+            ).catch(() => {}),
           );
-        });
-      }
-      if (contact?.email) {
-        after(() =>
-          sendBillingEmail(contact.email, "active", `Pro (${plan.label})`),
+        }
+      } else if (
+        T.includes("FAIL") ||
+        T.includes("DROPPED") ||
+        T.includes("CANCEL")
+      ) {
+        await q.markCheckoutStatus(
+          orderId,
+          T.includes("CANCEL") ? "cancelled" : "failed",
         );
+        await releasePromoOnWebhookFailure(orderId);
+      } else if (T.includes("REFUND")) {
+        await q.markCheckoutStatus(orderId, "refunded");
+        console.warn(`[billing] refund webhook received for order ${orderId}`);
       }
-    } else if (T.includes("FAIL")) {
-      await q.markCheckoutStatus(orderId, "failed");
-      await releasePromoOnWebhookFailure(orderId);
-    }
 
-    await q.markBillingEventProcessed(eventId);
-    return NextResponse.json({ ok: true });
+      await q.markBillingEventProcessed(eventId);
+      return NextResponse.json({ ok: true });
+    } catch (err) {
+      await q.releaseBillingEventClaim(eventId).catch(() => {});
+      throw err;
+    }
   }
 
   // ---- Branch 2: Cashfree Subscriptions (Monthly Pro AutoPay) ----
@@ -234,84 +286,109 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, ignored: "stale event" });
   }
 
-  if (
-    T === "SUBSCRIPTION_PAYMENT_SUCCESS" ||
-    (T.includes("PAYMENT") && T.includes("SUCCESS"))
-  ) {
-    const payType = String(payDetails?.payment_type ?? "").toUpperCase();
-    const payStatus = String(
-      payDetails?.payment_status ?? "SUCCESS",
-    ).toUpperCase();
-    const payCurrency = String(
-      payDetails?.payment_currency ?? "INR",
-    ).toUpperCase();
-    const payAmount = Number(payDetails?.payment_amount ?? 0);
-    const tierSpec = resolveTier(targetTierName);
-
-    // Ignore ₹1 mandate authorization pings; only real CHARGE payments activate tiers.
-    if (payType === "AUTH") {
-      await q.markBillingEventProcessed(eventId);
-      return NextResponse.json({ ok: true, ignored: "auth charge" });
-    }
+  try {
     if (
-      payStatus !== "SUCCESS" ||
-      payCurrency !== "INR" ||
-      tierSpec.priceInr <= 0 ||
-      payAmount < tierSpec.priceInr
+      T === "SUBSCRIPTION_PAYMENT_SUCCESS" ||
+      (T.includes("PAYMENT") && T.includes("SUCCESS"))
     ) {
-      await q.markBillingEventProcessed(eventId);
-      return NextResponse.json({
-        ok: true,
-        ignored: "insufficient or invalid payment",
-      });
-    }
+      const payType = String(payDetails?.payment_type ?? "").toUpperCase();
+      const payStatus = String(payDetails?.payment_status ?? "").toUpperCase();
+      const payCurrency = String(
+        payDetails?.payment_currency ?? "",
+      ).toUpperCase();
+      const payAmount = parseFiniteAmount(payDetails?.payment_amount);
+      const tierSpec = resolveTier(targetTierName);
 
-    const prevSubId = sub?.cashfree_sub_id;
-    const periodEnd = parseNextPeriodEnd(body, sub?.period_end, nowSec);
-    await q.activateSubscriptionFromWebhook({
-      userId,
-      cashfreeSubId: subId,
-      tier: tierSpec.name,
-      periodEndUnix: periodEnd,
-      eventTs,
-    });
-    if (prevSubId && prevSubId !== subId) {
-      after(async () => {
-        await cancelSubscription(prevSubId).catch((e) =>
-          console.error(
-            "[billing] failed to cancel replaced sub:",
-            (e as Error).message,
-          ),
+      // Ignore ₹1 mandate authorization pings; only real CHARGE payments activate tiers.
+      if (payType === "AUTH") {
+        await q.markBillingEventProcessed(eventId);
+        return NextResponse.json({ ok: true, ignored: "auth charge" });
+      }
+      if (
+        payStatus !== "SUCCESS" ||
+        payCurrency !== "INR" ||
+        tierSpec.priceInr <= 0 ||
+        payAmount === null ||
+        payAmount < tierSpec.priceInr
+      ) {
+        await q.markBillingEventProcessed(eventId);
+        return NextResponse.json({
+          ok: true,
+          ignored: "insufficient or invalid payment",
+        });
+      }
+
+      const prevSubId = sub?.cashfree_sub_id;
+      const periodEnd = parseNextPeriodEnd(body, sub?.period_end, nowSec);
+      await q.activateSubscriptionFromWebhook({
+        userId,
+        cashfreeSubId: subId,
+        tier: tierSpec.name,
+        periodEndUnix: periodEnd,
+        eventTs,
+      });
+      const settlement = await settlePromoOnWebhookPayment({
+        orderId: subId,
+        userId,
+        paidAmountInr: payAmount,
+        baseAmountInr: tierSpec.priceInr,
+        eventTs,
+      });
+      if (
+        settlement.referralRewarded?.referrerEmail &&
+        settlement.referralRewarded.bonusDays > 0
+      ) {
+        const refEmail = settlement.referralRewarded.referrerEmail;
+        const refDays = settlement.referralRewarded.bonusDays;
+        after(() =>
+          sendBillingEmail(
+            refEmail,
+            "active",
+            `Pro (+${refDays} referral bonus days)`,
+          ).catch(() => {}),
         );
-      });
+      }
+      if (prevSubId && prevSubId !== subId) {
+        after(async () => {
+          await cancelSubscription(prevSubId).catch((e) =>
+            console.error(
+              "[billing] failed to cancel replaced sub:",
+              (e as Error).message,
+            ),
+          );
+        });
+      }
+      if (email) after(() => sendBillingEmail(email, "active", tierSpec.name));
+    } else if (
+      T.includes("PAYMENT") &&
+      (T.includes("FAIL") || T.includes("DECLINE"))
+    ) {
+      if (sub?.cashfree_sub_id === subId) {
+        await q.setSubscriptionStatus(subId, "past_due", undefined, eventTs);
+        if (email) after(() => sendBillingEmail(email, "failed", sub.tier));
+      } else if (checkout) {
+        await q.markCheckoutStatus(subId, "failed");
+      }
+    } else if (T.includes("CANCEL")) {
+      if (sub?.cashfree_sub_id === subId) {
+        await q.setSubscriptionStatus(subId, "cancelled", undefined, eventTs);
+        if (email) after(() => sendBillingEmail(email, "cancelled", sub.tier));
+      } else if (checkout) {
+        await q.markCheckoutStatus(subId, "cancelled");
+      }
+    } else if (T.includes("EXPIR")) {
+      if (sub?.cashfree_sub_id === subId) {
+        await q.setSubscriptionStatus(subId, "expired", null, eventTs);
+        if (email) after(() => sendBillingEmail(email, "expired", sub.tier));
+      } else if (checkout) {
+        await q.markCheckoutStatus(subId, "expired");
+      }
     }
-    if (email) after(() => sendBillingEmail(email, "active", tierSpec.name));
-  } else if (
-    T.includes("PAYMENT") &&
-    (T.includes("FAIL") || T.includes("DECLINE"))
-  ) {
-    if (sub?.cashfree_sub_id === subId) {
-      await q.setSubscriptionStatus(subId, "past_due", undefined, eventTs);
-      if (email) after(() => sendBillingEmail(email, "failed", sub.tier));
-    } else if (checkout) {
-      await q.markCheckoutStatus(subId, "failed");
-    }
-  } else if (T.includes("CANCEL")) {
-    if (sub?.cashfree_sub_id === subId) {
-      await q.setSubscriptionStatus(subId, "cancelled", undefined, eventTs);
-      if (email) after(() => sendBillingEmail(email, "cancelled", sub.tier));
-    } else if (checkout) {
-      await q.markCheckoutStatus(subId, "cancelled");
-    }
-  } else if (T.includes("EXPIR")) {
-    if (sub?.cashfree_sub_id === subId) {
-      await q.setSubscriptionStatus(subId, "expired", null, eventTs);
-      if (email) after(() => sendBillingEmail(email, "expired", sub.tier));
-    } else if (checkout) {
-      await q.markCheckoutStatus(subId, "expired");
-    }
-  }
 
-  await q.markBillingEventProcessed(eventId);
-  return NextResponse.json({ ok: true });
+    await q.markBillingEventProcessed(eventId);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    await q.releaseBillingEventClaim(eventId).catch(() => {});
+    throw err;
+  }
 }

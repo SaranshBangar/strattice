@@ -7,5 +7,5 @@ import { d1Query } from "./d1";
 export const db = drizzle(async (sql, params, method) => {
   const rows = await d1Query(sql, params as unknown[]);
   const arr = rows.map((r) => Object.values(r as Record<string, unknown>));
-  return { rows: method === "get" ? (arr[0] ?? []) : arr };
+  return { rows: (method === "get" ? arr[0] : arr) as unknown[] };
 });

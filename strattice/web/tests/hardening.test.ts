@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { csvCell } from "../lib/csv";
 import { verifyWebhook } from "../lib/cashfree-webhook";
 import {
@@ -227,5 +227,38 @@ describe("weekly founder digest rendering", () => {
     expect(text).toContain("New Users (7d): 7 (+2 vs prev 7d)");
     expect(text).toContain("New Paying Users (7d): 2");
     expect(text).not.toContain("\u2014");
+  });
+});
+
+describe("SSRF hex IPv4-mapped IPv6 and admin fail-closed boundary", () => {
+  it("blocks hex IPv4-mapped IPv6 loopback/metadata literals", () => {
+    expect(() =>
+      validateWebhookUrl("https://[::ffff:7f00:1]/hook"),
+    ).toThrow(/private/i);
+    expect(() =>
+      validateWebhookUrl("https://[::ffff:a9fe:a9fe]/latest/meta-data"),
+    ).toThrow(/private/i);
+    expect(() =>
+      validateWebhookUrl("https://[::ffff:127.0.0.1]/hook"),
+    ).toThrow(/private/i);
+    expect(validateWebhookUrl("https://script.google.com/macros/s/abc/exec")).toContain(
+      "script.google.com",
+    );
+  });
+
+  it("fails closed when ADMIN_EMAIL env var is unset", async () => {
+    vi.resetModules();
+    vi.doMock("server-only", () => ({}));
+    const prevAdmin = process.env.ADMIN_EMAIL;
+    const prevPublic = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
+    delete process.env.ADMIN_EMAIL;
+    process.env.NEXT_PUBLIC_ADMIN_EMAIL = "saranshbangad@gmail.com";
+    const { ADMIN_EMAIL, isAdmin } = await import("../lib/admin");
+    expect(ADMIN_EMAIL).toBe("");
+    expect(isAdmin("saranshbangad@gmail.com")).toBe(false);
+    expect(isAdmin("")).toBe(false);
+    if (prevAdmin !== undefined) process.env.ADMIN_EMAIL = prevAdmin;
+    if (prevPublic !== undefined) process.env.NEXT_PUBLIC_ADMIN_EMAIL = prevPublic;
+    else delete process.env.NEXT_PUBLIC_ADMIN_EMAIL;
   });
 });

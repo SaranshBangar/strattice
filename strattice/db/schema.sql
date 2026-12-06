@@ -244,6 +244,7 @@ create table if not exists billing_events (
   type              text not null,
   raw               text not null,                  -- JSON string
   processed_at      text,
+  claimed_until     integer,
   ts                text not null default (datetime('now'))
 );
 create index if not exists idx_billing_events_user on billing_events(user_id);
