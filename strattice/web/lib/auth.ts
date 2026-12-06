@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { db } from "./db";
 import * as schema from "./auth-schema";
 import { getSubscription, getUserContact } from "./queries";
+import { releaseUserReservationsBeforeDelete } from "./coupon-queries";
 import { cancelSubscription } from "./cashfree";
 import { rateLimitStore } from "./rate-limit-store";
 import {
@@ -169,6 +170,12 @@ export const auth = betterAuth({
     deleteUser: {
       enabled: true,
       beforeDelete: async (user: { id: string }) => {
+        await releaseUserReservationsBeforeDelete(user.id).catch((e) =>
+          console.error(
+            "[auth] failed to release coupon reservations before delete:",
+            String(e),
+          ),
+        );
         const sub = await getSubscription(user.id);
         if (
           sub?.cashfree_sub_id &&
@@ -176,7 +183,12 @@ export const auth = betterAuth({
             sub.status === "pending" ||
             sub.status === "past_due")
         ) {
-          await cancelSubscription(sub.cashfree_sub_id);
+          await cancelSubscription(sub.cashfree_sub_id).catch((e) =>
+            console.error(
+              "[auth] failed to cancel mandate before user delete:",
+              String(e),
+            ),
+          );
         }
       },
     },

@@ -106,10 +106,12 @@ export async function createPrepaidOrder(a: CreateOrderArgs) {
   if (a.amountInr <= 0) {
     throw new Error("Order amount must be positive.");
   }
+  const orderExpiryTime = new Date(Date.now() + 25 * 60 * 1000).toISOString();
   const res = await call("POST", "/orders", {
     order_id: a.orderId,
     order_amount: a.amountInr,
     order_currency: "INR",
+    order_expiry_time: orderExpiryTime,
     customer_details: {
       customer_id: a.userId,
       customer_name: a.customer.name,

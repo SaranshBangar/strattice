@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getUser } from "@/lib/session";
@@ -9,10 +9,10 @@ export const metadata: Metadata = {
 };
 import * as q from "@/lib/queries";
 import {
-  bindReferralFromCookie,
   evaluatePromoForUser,
   getUserReferralSummary,
 } from "@/lib/coupon-queries";
+import { isValidPromoCodeFormat, normalizePromoCode } from "@/lib/coupons";
 import {
   isCheckoutEnabled,
   isPricingEnforced,
@@ -28,24 +28,8 @@ export default async function BillingPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
 
-  const [cookieStore, reqHeaders] = await Promise.all([cookies(), headers()]);
-  const refCookie = cookieStore.get("strattice_ref")?.value ?? "";
-  if (refCookie) {
-    const rawIp =
-      reqHeaders.get("x-vercel-forwarded-for")?.split(",")[0].trim() ??
-      reqHeaders.get("cf-connecting-ip")?.trim() ??
-      reqHeaders.get("x-real-ip")?.trim() ??
-      reqHeaders.get("x-forwarded-for")?.split(",")[0].trim() ??
-      null;
-    await bindReferralFromCookie({
-      userId: user.id,
-      userEmail: user.email,
-      rawCode: refCookie,
-      rawIp,
-    }).catch(() => {});
-  }
-
-  const [tier, sub, referralSummary] = await Promise.all([
+  const [cookieStore, tier, sub, referralSummary] = await Promise.all([
+    cookies(),
     q.effectiveTier(user.id),
     q.getSubscription(user.id),
     getUserReferralSummary(user.id).catch(() => null),
@@ -54,18 +38,25 @@ export default async function BillingPage() {
   const enforced = isPricingEnforced();
   const checkoutEnabled = isCheckoutEnabled();
 
-  const initialPromoCode =
-    checkoutEnabled && referralSummary?.pendingFriendReferralCode
-      ? referralSummary.pendingFriendReferralCode
-      : null;
-  const initialPromoPreview = initialPromoCode
-    ? await evaluatePromoForUser({
-        userId: user.id,
-        userEmail: user.email,
-        planId: "pro_yearly",
-        rawCode: initialPromoCode,
-      }).catch(() => null)
+  const rawCookieRef = normalizePromoCode(
+    cookieStore.get("strattice_ref")?.value ?? "",
+  );
+  const validCookieRef = isValidPromoCodeFormat(rawCookieRef)
+    ? rawCookieRef
     : null;
+  const candidatePromo =
+    referralSummary?.pendingFriendReferralCode ?? validCookieRef;
+  const initialPromoPreview =
+    checkoutEnabled && candidatePromo
+      ? await evaluatePromoForUser({
+          userId: user.id,
+          userEmail: user.email,
+          planId: "pro_yearly",
+          rawCode: candidatePromo,
+        }).catch(() => null)
+      : null;
+  const initialPromoCode =
+    initialPromoPreview && initialPromoPreview.ok ? initialPromoPreview.code : null;
   const appOrigin = (
     process.env.BETTER_AUTH_URL || "https://www.strattice.in"
   ).replace(/\/+$/, "");

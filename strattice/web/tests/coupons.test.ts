@@ -45,6 +45,7 @@ import {
   redeemCompedCouponOrder,
   releaseExpiredReservations,
   releasePromoOnWebhookFailure,
+  releaseUserReservationsBeforeDelete,
   reservePromoForOrder,
   resolveReferralAdmin,
   settlePromoOnWebhookPayment,
@@ -250,6 +251,12 @@ describe("pure coupon and referral rules", () => {
         baseCtx,
       ).ok,
     ).toBe(false);
+    expect(
+      validateCouponEligibility(
+        makeCouponFixture({ allowed_email_domain: "@example.com" }),
+        baseCtx,
+      ).ok,
+    ).toBe(true);
     expect(
       validateCouponEligibility(
         makeCouponFixture({ allowed_email_domain: "example.com" }),
@@ -569,5 +576,107 @@ describe("SQLite integration: reservations, races, comped orders, and referrals"
     if (pendingRow) {
       await resolveReferralAdmin(pendingRow.id, "reject");
     }
+  });
+
+  it("handles atomic checkout claim, billing lease, monthly referral ₹199 base, late redemption, and account-delete cleanup", async () => {
+    const refCode = await getOrCreateReferralCode("u_referrer");
+    await d1Query(
+      `insert or ignore into user(id, name, email, emailVerified, createdAt, updatedAt)
+       values ('u_monthly_ref', 'm', 'monthly@example.com', 1, ?, ?)`,
+      [nowSec, nowSec],
+    );
+
+    // 1. Monthly referral (₹199 base - 15% = ₹169 paid) must still credit referrer!
+    const mReserve = await reservePromoForOrder({
+      orderId: "ord_monthly_ref_1",
+      userId: "u_monthly_ref",
+      userEmail: "monthly@example.com",
+      planId: "pro_monthly",
+      rawCode: refCode,
+      rawIp: "198.51.100.77",
+    });
+    expect(mReserve.finalAmountInr).toBe(169);
+
+    // Second concurrent referral checkout by same user is rejected.
+    await expect(
+      reservePromoForOrder({
+        orderId: "ord_monthly_ref_2",
+        userId: "u_monthly_ref",
+        userEmail: "monthly@example.com",
+        planId: "pro_yearly",
+        rawCode: refCode,
+        rawIp: "198.51.100.77",
+      }),
+    ).rejects.toThrow(/active referral checkout/i);
+
+    // Atomic checkout claim succeeds once and rejects duplicates.
+    const c1 = await q.claimPendingCheckout("ord_monthly_ref_1");
+    expect(c1?.expected_amount_inr).toBe(169);
+    const c2 = await q.claimPendingCheckout("ord_monthly_ref_1");
+    expect(c2).toBeNull();
+
+    const mSettle = await settlePromoOnWebhookPayment({
+      orderId: "ord_monthly_ref_1",
+      userId: "u_monthly_ref",
+      paidAmountInr: 169,
+      baseAmountInr: 199,
+      eventTs: nowSec,
+    });
+    expect(mSettle.referralRewarded?.bonusDays).toBe(30);
+
+    // 2. Atomic billing event lease: concurrent duplicate returns false until released/processed.
+    const evId = `ORDER:PAYMENT_SUCCESS_WEBHOOK:ev_${Date.now()}`;
+    expect(await q.beginBillingEvent(evId, "u_monthly_ref", "PAYMENT_SUCCESS_WEBHOOK", "{}")).toBe(true);
+    expect(await q.beginBillingEvent(evId, "u_monthly_ref", "PAYMENT_SUCCESS_WEBHOOK", "{}")).toBe(false);
+    await q.releaseBillingEventClaim(evId);
+    expect(await q.beginBillingEvent(evId, "u_monthly_ref", "PAYMENT_SUCCESS_WEBHOOK", "{}")).toBe(true);
+    await q.markBillingEventProcessed(evId);
+    expect(await q.beginBillingEvent(evId, "u_monthly_ref", "PAYMENT_SUCCESS_WEBHOOK", "{}")).toBe(false);
+
+    // 3. Late payment after reservation expiry falls back to late_redeemed without colliding on user_slot=0.
+    const lateCoupon = await createCouponAdmin({
+      code: "LATE50",
+      discountType: "fixed_inr",
+      discountValue: 50,
+      maxPerUser: 1,
+      maxRedemptions: 5,
+      createdBy: "admin@strattice.in",
+    });
+    await reservePromoForOrder({
+      orderId: "ord_late_1",
+      userId: "u_buyer3",
+      userEmail: "buyer3@example.com",
+      planId: "pro_monthly",
+      rawCode: lateCoupon.code,
+      nowSec: nowSec - 3600,
+    });
+    await releaseExpiredReservations(nowSec);
+    await reservePromoForOrder({
+      orderId: "ord_late_2",
+      userId: "u_buyer3",
+      userEmail: "buyer3@example.com",
+      planId: "pro_monthly",
+      rawCode: lateCoupon.code,
+      nowSec,
+    });
+    await settlePromoOnWebhookPayment({
+      orderId: "ord_late_1",
+      userId: "u_buyer3",
+      paidAmountInr: 149,
+      baseAmountInr: 199,
+      eventTs: nowSec,
+    });
+    const lateRows = await d1Query<{ status: string }>(
+      "select status from coupon_redemptions where order_id = 'ord_late_1'",
+    );
+    expect(lateRows[0]?.status).toBe("late_redeemed");
+
+    // 4. Account deletion reservation cleanup decrements reserved_redemptions cleanly.
+    await releaseUserReservationsBeforeDelete("u_buyer3");
+    const cAfterDel = await d1Query<{ reserved_redemptions: number }>(
+      "select reserved_redemptions from coupons where id = ?",
+      [lateCoupon.id],
+    );
+    expect(cAfterDel[0]?.reserved_redemptions).toBe(0);
   });
 });

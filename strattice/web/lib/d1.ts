@@ -60,24 +60,50 @@ export async function d1Query<T = Record<string, unknown>>(
     const db = getLocalDb();
     return db.prepare(sql).all(...params.map(bindable)) as T[];
   }
-  const r = await fetch(endpoint(), {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${TOKEN}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ sql, params }),
-    cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
-  });
+  const isRead = /^\s*select\b/i.test(sql);
+  const delaysMs = isRead ? [200, 500] : [];
+  let r: Response | null = null;
+  for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
+    try {
+      r = await fetch(endpoint(), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ sql, params }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (
+        !r.ok &&
+        isRead &&
+        attempt < delaysMs.length &&
+        (r.status === 429 || (r.status >= 502 && r.status <= 504))
+      ) {
+        await new Promise((res) => setTimeout(res, delaysMs[attempt]));
+        continue;
+      }
+      break;
+    } catch (e) {
+      if (isRead && attempt < delaysMs.length) {
+        await new Promise((res) => setTimeout(res, delaysMs[attempt]));
+        continue;
+      }
+      throw e;
+    }
+  }
+  if (!r) throw new Error("D1 request failed without response");
   if (!r.ok) {
     const errText = await r.text().catch(() => "");
     throw new Error(`D1 HTTP ${r.status}: ${errText.slice(0, 200)}`);
   }
   const body = await r.json();
-  if (!body.success)
-    throw new Error("D1 error: " + JSON.stringify(body.errors));
-  return body.result[0].results as T[];
+  const firstResult = Array.isArray(body?.result) ? body.result[0] : undefined;
+  if (!body?.success || !firstResult || firstResult.success === false) {
+    throw new Error("D1 error: " + JSON.stringify(body?.errors ?? body));
+  }
+  return (firstResult.results ?? []) as T[];
 }
 
 export async function d1First<T = Record<string, unknown>>(

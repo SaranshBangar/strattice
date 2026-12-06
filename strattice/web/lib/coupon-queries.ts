@@ -124,6 +124,12 @@ let schemaReadyPromise: Promise<void> | null = null;
 export async function ensureCouponSchema(): Promise<void> {
   if (!schemaReadyPromise) {
     schemaReadyPromise = (async () => {
+      try {
+        await d1First("select 1 from referral_settings limit 1");
+        return;
+      } catch (e) {
+        if (!String(e).includes("no such table")) throw e;
+      }
       for (const sql of COUPON_DDL_STATEMENTS) {
         await d1Query(sql);
       }
@@ -749,6 +755,30 @@ export async function reservePromoForOrder(args: {
     throw new Error(abuse.blockError);
   }
 
+  // Prevent a first-time user from minting multiple concurrent discounted referral orders.
+  try {
+    const activeRefCheckout = await d1First<{ cashfree_sub_id: string }>(
+      `select cashfree_sub_id from subscription_checkouts
+       where user_id = ? and referral_id is not null and status = 'pending'
+         and created_at >= datetime('now', '-25 minutes')
+       limit 1`,
+      [args.userId],
+    );
+    if (activeRefCheckout) {
+      throw new Error(
+        "You already have an active referral checkout. Complete it or try again in 25 minutes.",
+      );
+    }
+  } catch (e) {
+    const msg = String(e);
+    if (
+      !msg.includes("no such table: subscription_checkouts") &&
+      !msg.includes("no such column:")
+    ) {
+      throw e;
+    }
+  }
+
   let refRow = await d1First<{ id: string }>(
     "select id from referrals where referred_user_id = ?",
     [args.userId],
@@ -930,6 +960,7 @@ export async function settlePromoOnWebhookPayment(args: {
   orderId: string;
   userId: string;
   paidAmountInr: number;
+  baseAmountInr?: number;
   eventTs: number;
 }): Promise<{
   referralRewarded: {
@@ -958,22 +989,40 @@ export async function settlePromoOnWebhookPayment(args: {
       [transitioned[0].coupon_id],
     );
   } else {
-    // Late payment after 30-min reservation expiry: honor paid checkout cleanly.
-    const lateRow = await d1Query<{ coupon_id: string }>(
-      `update coupon_redemptions
-       set status = 'redeemed', completed_at = datetime('now')
-       where order_id = ? and status = 'released'
-       returning coupon_id`,
+    // Late payment after reservation expiry: honor payment safely without violating user_slot index.
+    const lateRow = await d1First<{ id: string; coupon_id: string }>(
+      "select id, coupon_id from coupon_redemptions where order_id = ? and status = 'released'",
       [args.orderId],
     );
-    if (lateRow[0]?.coupon_id) {
-      await d1Query(
-        `update coupons
-         set current_redemptions = current_redemptions + 1,
-             updated_at = datetime('now')
-         where id = ?`,
-        [lateRow[0].coupon_id],
-      );
+    if (lateRow?.coupon_id) {
+      let claimedLate: { coupon_id: string }[] = [];
+      try {
+        claimedLate = await d1Query<{ coupon_id: string }>(
+          `update coupon_redemptions
+           set status = 'redeemed', completed_at = datetime('now')
+           where id = ? and status = 'released'
+           returning coupon_id`,
+          [lateRow.id],
+        );
+      } catch (e) {
+        if (!String(e).includes("UNIQUE")) throw e;
+        claimedLate = await d1Query<{ coupon_id: string }>(
+          `update coupon_redemptions
+           set status = 'late_redeemed', completed_at = datetime('now')
+           where id = ? and status = 'released'
+           returning coupon_id`,
+          [lateRow.id],
+        );
+      }
+      if (claimedLate[0]?.coupon_id) {
+        await d1Query(
+          `update coupons
+           set current_redemptions = current_redemptions + 1,
+               updated_at = datetime('now')
+           where id = ?`,
+          [claimedLate[0].coupon_id],
+        );
+      }
     }
   }
 
@@ -983,7 +1032,8 @@ export async function settlePromoOnWebhookPayment(args: {
   }
 
   const settings = await getReferralSettings();
-  if (!settings.enabled || args.paidAmountInr < settings.minOrderInr) {
+  const qualifyingBase = Math.max(args.paidAmountInr, args.baseAmountInr ?? 0);
+  if (!settings.enabled || qualifyingBase < settings.minOrderInr) {
     return { referralRewarded: null };
   }
 
@@ -1076,6 +1126,29 @@ export async function releasePromoOnWebhookFailure(
            updated_at = datetime('now')
        where id = ?`,
       [res[0].coupon_id],
+    );
+  }
+}
+
+/** Release all active coupon reservations owned by `userId` before account deletion. */
+export async function releaseUserReservationsBeforeDelete(
+  userId: string,
+): Promise<void> {
+  await ensureCouponSchema();
+  const rows = await d1Query<{ coupon_id: string }>(
+    `update coupon_redemptions
+     set status = 'released', completed_at = datetime('now')
+     where user_id = ? and status = 'reserved'
+     returning coupon_id`,
+    [userId],
+  );
+  for (const r of rows) {
+    await d1Query(
+      `update coupons
+       set reserved_redemptions = max(0, reserved_redemptions - 1),
+           updated_at = datetime('now')
+       where id = ?`,
+      [r.coupon_id],
     );
   }
 }

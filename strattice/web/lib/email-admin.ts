@@ -233,8 +233,27 @@ export function resolveCtaUrl(
   return parsed.toString();
 }
 
-function isDisallowedHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+function isPrivateIpv4Octets(octets: number[]): boolean {
+  if (
+    octets.length !== 4 ||
+    octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)
+  ) {
+    return true;
+  }
+  const [a, b] = octets;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+export function isDisallowedHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (
     !h ||
     h === "localhost" ||
@@ -247,33 +266,30 @@ function isDisallowedHost(hostname: string): boolean {
   // IPv4 literal check
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   if (m) {
-    const octets = m.slice(1).map(Number);
-    if (octets.some((o) => o > 255)) return true;
-    const [a, b] = octets;
-    if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
-    ) {
-      return true;
-    }
+    return isPrivateIpv4Octets(m.slice(1).map(Number));
   }
-  // IPv6 loopback / ULA / link-local / IPv4-mapped literal checks
+  // IPv6 loopback / ULA / link-local / dotted or hex IPv4-mapped literal checks
   if (h.includes(":")) {
+    const v4Dotted =
+      /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (v4Dotted) return isPrivateIpv4Octets(v4Dotted.slice(1).map(Number));
+    const v4Hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
+    if (v4Hex) {
+      const hi = parseInt(v4Hex[1], 16);
+      const lo = parseInt(v4Hex[2], 16);
+      return isPrivateIpv4Octets([
+        (hi >> 8) & 255,
+        hi & 255,
+        (lo >> 8) & 255,
+        lo & 255,
+      ]);
+    }
     if (
       h === "::" ||
       h === "::1" ||
       h.startsWith("fe80:") ||
       h.startsWith("fc") ||
-      h.startsWith("fd") ||
-      h.startsWith("::ffff:127.") ||
-      h.startsWith("::ffff:10.") ||
-      h.startsWith("::ffff:169.254.") ||
-      h.startsWith("::ffff:192.168.")
+      h.startsWith("fd")
     ) {
       return true;
     }

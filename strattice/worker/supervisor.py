@@ -32,6 +32,7 @@ import yaml
 from dotenv import load_dotenv
 
 import config_gen
+import entitlements
 import store
 
 REPO = Path(__file__).resolve().parents[2]   # strattice/worker -> strattice -> repo root
@@ -156,6 +157,14 @@ def _kill_rel(uid: str) -> str:
     return f"data/users/{uid}/KILL"
 
 
+def _effective_live(u: dict) -> bool:
+    if not u.get("live"):
+        return False
+    if entitlements.is_pricing_enforced() and not entitlements.is_pro_tier(u.get("tier")):
+        return False
+    return True
+
+
 def _build_child_env(u: dict, cfg_path: Path, db: Path, log: Path,
                      suppress_start_alert: bool = False) -> dict[str, str]:
     """Build a strict allowlisted child environment (never leaks supervisor secrets)."""
@@ -174,7 +183,7 @@ def _build_child_env(u: dict, cfg_path: Path, db: Path, log: Path,
     env[f"{prefix}_SECRET_KEY"] = u["secret"]
     if suppress_start_alert:
         env["BOT_SUPPRESS_START_ALERT"] = "1"
-    if u["live"]:
+    if _effective_live(u):
         env["DRY_RUN"] = "false"
         env["LIVE_TRADING_CONFIRM"] = "I_UNDERSTAND_LIVE_TRADING"
     else:
@@ -457,8 +466,9 @@ def _reconcile(conn) -> None:
         cfg_path, db, log = d / "config.yaml", d / "bot.db", d / "bot.log"
         dumped = yaml.safe_dump(cfg, sort_keys=False)
         config_gen.write_config(cfg_path, cfg, dumped)
+        effective_live = _effective_live(u)
         cred_fp = hashlib.sha256(f"{u['api_key']}:{u['secret']}".encode()).hexdigest()
-        h = hashlib.sha256((dumped + str(u["live"]) + cred_fp).encode()).hexdigest()
+        h = hashlib.sha256((dumped + str(effective_live) + cred_fp).encode()).hexdigest()
 
         # Ephemeral-disk durability: restore bot.db from D1 BEFORE spawning engine.
         if not db.exists():
@@ -484,17 +494,17 @@ def _reconcile(conn) -> None:
                     _crash_note_exit(uid)
                     respawn = _crash_holding(uid) == 0
             if respawn:
-                config_only = bool(cur) and alive and cur.get("live") == u["live"]
+                config_only = bool(cur) and alive and cur.get("live") == effective_live
                 if cur:
                     _stop(cur["proc"])
                 _procs[uid] = {
                     "proc": _spawn(u, cfg_path, db, log, suppress_start_alert=config_only),
                     "hash": h,
-                    "live": u["live"],
+                    "live": effective_live,
                     "held": False,
                 }
                 print(f"[supervisor] (re)started engine for {uid} (exchange={cfg['exchange']} "
-                      f"tier={u['tier']} live={u['live']} quiet_start={config_only})")
+                      f"tier={u['tier']} live={effective_live} quiet_start={config_only})")
             else:
                 cur["held"] = True
 

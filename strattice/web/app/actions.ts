@@ -65,6 +65,7 @@ import {
   type RedactedEmailOverview,
 } from "@/lib/email";
 import {
+  isDisallowedHost,
   sanitizeEmailHeader,
   validateAdminEmailContent,
   validateWebhookUrl,
@@ -118,7 +119,17 @@ export async function saveCredentialsAction(formData: FormData) {
   // so a first CoinDCX link keeps them as-is - including CoinDCX's own USDT pairs.
   if (switching || (!current.linked && exchange !== DEFAULT_EXCHANGE))
     await q.remapStrategyMarkets(user.id, exchange);
-  await sendApiKeyEmail(user.email, label || "default", EXCHANGE_META[exchange].label);
+  const mailLimit = await rateLimitStore.consume(`apikey-mail:${user.id}`, {
+    window: 3600,
+    max: 5,
+  });
+  if (mailLimit.allowed) {
+    await sendApiKeyEmail(
+      user.email,
+      label || "default",
+      EXCHANGE_META[exchange].label,
+    );
+  }
   revalidatePath("/account");
   revalidatePath("/strategies");
   revalidatePath("/dashboard");
@@ -558,6 +569,15 @@ export async function startProCheckoutAction(
   }
   const user = await getUser();
   if (!user) throw new Error("unauthorized");
+  const checkoutLimit = await rateLimitStore.consume(`checkout:${user.id}`, {
+    window: 600,
+    max: 10,
+  });
+  if (!checkoutLimit.allowed) {
+    throw new Error(
+      `Too many checkout attempts. Wait ${checkoutLimit.retryAfter ?? 60}s and try again.`,
+    );
+  }
   if (typeof planId !== "string" || !isProPlanId(planId)) {
     throw new Error("Select a valid Pro plan.");
   }
@@ -905,6 +925,9 @@ export async function adminSaveEmailSettingsAction(input: {
       0,
       120,
     ) || "smtp.gmail.com";
+  if (isDisallowedHost(smtpHost)) {
+    throw new Error("SMTP host cannot target local or private network hosts.");
+  }
   const parsedPort = Number(input.smtpPort || 587);
   const smtpPort =
     Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
