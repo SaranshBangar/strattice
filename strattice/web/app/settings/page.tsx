@@ -55,11 +55,10 @@ export default async function SettingsPage() {
         <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
           <div>
             <h2 className="font-display text-sm font-semibold tracking-tight text-fg">
-              Crypto &amp; indicator learning hints
+              Learning hints
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-muted">
-              Show dotted hover definitions on trading terms across pages, linking
-              to full examples in the{" "}
+            <p className="mt-1 text-xs text-muted">
+              Hover definitions across pages, linked to the{" "}
               <Link
                 href="/strategies#learn"
                 className="text-accent underline-offset-2 hover:underline"

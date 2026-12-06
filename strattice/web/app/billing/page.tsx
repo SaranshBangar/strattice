@@ -46,15 +46,9 @@ export default async function BillingPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight">
-          Plans &amp; Billing
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          Simple, predictable pricing designed to keep infra covered without
-          touching your trading capital.
-        </p>
-      </div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight">
+        Plans &amp; Billing
+      </h1>
 
       <section className="overflow-hidden card">
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5">
@@ -66,7 +60,7 @@ export default async function BillingPage() {
           ) : !enforced ? (
             <span className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.18em] text-accent">
               <span className="h-1.5 w-1.5 rounded-[1px] bg-accent" />
-              December Preview · Paid plans start 1 Jan 2027
+              December Preview · Enforces 1 Jan 2027
             </span>
           ) : (
             <span className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted">
@@ -77,8 +71,8 @@ export default async function BillingPage() {
           <span className="font-mono text-[11px] text-muted">
             {pro
               ? validUntil
-                ? `Valid through ${validUntil}`
-                : "Pro unlocked"
+                ? `Valid until ${validUntil}`
+                : "Pro active"
               : enforced
                 ? "₹0 / mo"
                 : "₹0 through Dec 2026"}
@@ -88,17 +82,17 @@ export default async function BillingPage() {
         <div className="p-5">
           <h2 className="font-display text-lg font-semibold tracking-tight text-fg">
             {pro
-              ? "Your account has Strattice Pro."
+              ? "Strattice Pro is active."
               : !enforced
                 ? "Everything is unlocked through December."
                 : "You are on the Free plan."}
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-muted">
             {pro
-              ? "Real Money execution, all 8 daily templates, the Custom Strategy Builder, and unlimited active strategies are active on your account."
+              ? "Live trading, all 8 templates, the Custom Builder, and unlimited active strategies are enabled."
               : !enforced
-                ? "Paid enforcement starts on 1 January 2027 at 00:00 IST. Existing early-access accounts receive 1 full year of Founding Pro free until 1 Jan 2028 so you have time to adapt with zero surprises."
-                : "Free accounts can run Practice Mode with 2 starter templates (Bollinger Breakout and Donchian Trend) and 1 active strategy. Upgrade to Pro for Real Money trading and the full library."}
+                ? "Paid limits start on 1 January 2027. Early-access accounts receive 1 year of Pro free through 1 Jan 2028."
+                : "Free accounts run Practice Mode with Bollinger Breakout, Donchian Trend, and 1 active strategy."}
           </p>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-2">

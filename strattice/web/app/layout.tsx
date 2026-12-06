@@ -134,8 +134,8 @@ export default function RootLayout({
                     stra<span className="text-accent">tt</span>ice
                   </span>
                   <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted">
-                    Algorithmic strategies, executed on your own CoinDCX or
-                    Binance account with keys you control.
+                    Automated spot strategies on your own CoinDCX or Binance
+                    account.
                   </p>
                 </div>
                 <dl className="grid grid-cols-1 gap-x-10 gap-y-2 font-mono text-[11px] sm:grid-cols-3">
@@ -156,18 +156,12 @@ export default function RootLayout({
                 </dl>
               </div>
               <div className="space-y-3">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-faint">
-                  free during early access · non-custodial
-                </span>
                 <p className="max-w-3xl text-[11px] leading-relaxed text-faint">
-                  Crypto assets are volatile and unregulated in many
-                  jurisdictions; algorithmic strategies can and do lose money.
-                  Simulated or historical performance never guarantees future
-                  results. Strattice never holds your funds - trades execute on
-                  your own CoinDCX or Binance account with keys you control,
-                  and every round trip pays exchange fees, GST and (on CoinDCX)
-                  TDS. Start in Practice Mode,
-                  size positions you can afford to lose.
+                  Crypto is volatile and automated strategies can lose money;
+                  past results never guarantee future returns. Strattice never
+                  holds funds: trades run directly on your CoinDCX or Binance
+                  account, paying normal exchange fees, GST, and TDS. Start in
+                  Practice Mode.
                 </p>
                 <nav className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px]">
                   <Link

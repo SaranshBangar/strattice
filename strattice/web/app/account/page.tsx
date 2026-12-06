@@ -21,22 +21,9 @@ export const dynamic = "force-dynamic";
 // What happens to a key after it's submitted - shown beside the form so the
 // answer is on screen at the exact moment someone is deciding whether to paste it.
 const KEY_FACTS: [string, string][] = [
-  [
-    "storage",
-    "Encrypted at rest. The plaintext secret exists only long enough to encrypt it.",
-  ],
-  [
-    "display",
-    "Never shown back - not to you, not to us, not in any admin view.",
-  ],
-  [
-    "scope",
-    "Trading and balance reads only. With withdrawals disabled, funds physically can't leave your account through this key.",
-  ],
-  [
-    "revocation",
-    "Delete the key on your exchange at any time and the bot goes blind instantly.",
-  ],
+  ["storage", "Encrypted at rest; secret is never displayed again."],
+  ["scope", "Spot trading and balances only. Keep withdrawals disabled."],
+  ["revocation", "Delete the key on your exchange anytime to disconnect immediately."],
 ];
 
 export default async function AccountPage() {
@@ -81,8 +68,7 @@ export default async function AccountPage() {
               )}
             </div>
             <p className="mt-1 text-xs text-muted">
-              Your bot trades on whichever exchange you link here: CoinDCX
-              (INR pairs) or Binance (USDT pairs).
+              CoinDCX (INR) or Binance (USDT).
             </p>
 
             {/api key|credential|unreadable|re-save/i.test(

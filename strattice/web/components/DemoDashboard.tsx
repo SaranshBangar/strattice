@@ -80,8 +80,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
             demo · sample data
           </span>
           <span className="text-sm text-muted">
-            This is what your dashboard looks like once the bot is running:
-            90 days of practice trading on a {base} paper base.
+            90 days of simulated practice trades on a {base} paper base.
           </span>
         </div>
         <Link
