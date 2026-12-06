@@ -1,6 +1,9 @@
 "use client";
-import { useTransition } from "react";
-import { clearOpsErrorsAction } from "@/app/actions";
+import { useState, useTransition } from "react";
+import {
+  adminSendTestOpsAlertAction,
+  clearOpsErrorsAction,
+} from "@/app/actions";
 import type { OpsOverview } from "@/lib/ops";
 
 function ageLabel(tsSec: number | null, nowSec: number): string {
@@ -26,8 +29,32 @@ export function AdminOpsService({
   serverNow: number;
 }) {
   const [pending, startTransition] = useTransition();
+  const [testPending, startTest] = useTransition();
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const nowSec = Math.floor(serverNow / 1000);
   const latestBackup = overview.backups[0] ?? null;
+
+  function sendTestAlert() {
+    setTestResult(null);
+    startTest(async () => {
+      try {
+        const res = await adminSendTestOpsAlertAction();
+        setTestResult(
+          res.ok
+            ? { ok: true, text: `Test alert sent to ${res.recipient}.` }
+            : { ok: false, text: res.error || "Failed to send test alert." },
+        );
+      } catch (e) {
+        setTestResult({
+          ok: false,
+          text: e instanceof Error ? e.message : "Failed to send test alert.",
+        });
+      }
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -72,10 +99,29 @@ export function AdminOpsService({
       </div>
 
       <section className="card overflow-hidden">
-        <div className="border-b border-line px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
             Watchdog Alerts
           </h3>
+          <div className="flex items-center gap-3">
+            {testResult && (
+              <span
+                className={`font-mono text-[11px] ${
+                  testResult.ok ? "text-gain" : "text-loss"
+                }`}
+              >
+                {testResult.text}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={testPending}
+              onClick={sendTestAlert}
+              className="btn-ghost px-2.5 py-1 text-xs"
+            >
+              {testPending ? "Sending..." : "Send test alert email"}
+            </button>
+          </div>
         </div>
         {overview.alerts.length === 0 ? (
           <p className="p-4 font-mono text-xs text-faint">

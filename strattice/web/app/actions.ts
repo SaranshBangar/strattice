@@ -62,6 +62,7 @@ import {
   isValidEmailAddress,
   sendAdminEmailBatch,
   sendAdminTestEmail,
+  sendOpsAlertEmail,
   sendWeeklyFounderDigestEmail,
   type RedactedEmailOverview,
 } from "@/lib/email";
@@ -1386,4 +1387,25 @@ export async function clearOpsErrorsAction(): Promise<void> {
   await requireAdmin();
   await clearOpsErrors();
   revalidatePath("/admin");
+}
+
+export async function adminSendTestOpsAlertAction(): Promise<{
+  ok: boolean;
+  recipient: string;
+  error?: string;
+}> {
+  const admin = await requireAdmin();
+  const lim = await rateLimitStore.consume(`ops-test:${admin.id}`, {
+    window: 600,
+    max: 5,
+  });
+  if (!lim.allowed) {
+    throw new Error("Too many test ops emails. Wait a few minutes before retrying.");
+  }
+  return sendOpsAlertEmail({
+    key: "manual_test",
+    status: "test",
+    message: "Watchdog email alerts are wired and working.",
+    details: { triggeredBy: admin.email },
+  });
 }

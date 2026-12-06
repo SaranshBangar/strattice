@@ -215,11 +215,21 @@ def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
             api_key = crypto.decrypt(r["api_key_enc"])
             secret = crypto.decrypt(r["secret_enc"])
         except Exception as e:
-            logging.getLogger("store").error("skipping unreadable user %s: %s", uid[:8], e)
-            try:
-                heartbeat(db, uid, "Stored credentials or strategy config unreadable - please re-save in Account.")
-            except Exception:
-                pass
+            now_m = time.monotonic()
+            with _state_lock:
+                last_log = _unreadable_logged.get(uid, -1e9)
+                should_log = (now_m - last_log) >= 3600.0
+                if should_log:
+                    _unreadable_logged[uid] = now_m
+            if should_log:
+                logging.getLogger("store").error(
+                    "skipping unreadable user %s: %s (%s)",
+                    uid[:8], e, type(e).__name__,
+                )
+                try:
+                    heartbeat(db, uid, "Stored credentials or strategy config unreadable - please re-save in Account.")
+                except Exception:
+                    pass
             continue
         out.append({
             "user_id": uid,
@@ -416,6 +426,7 @@ _last_equity_state: dict[str, tuple[float, float, int, float]] = {}  # uid -> (e
 _last_prune_at = 0.0
 _published_candles_sig: dict[tuple[str, str, str], tuple[int, float]] = {}
 _ops_error_last: dict[tuple[str, str], float] = {}
+_unreadable_logged: dict[str, float] = {}
 
 _MARKET_CANDLES_DDL = """create table if not exists market_candles (
   exchange   text not null,

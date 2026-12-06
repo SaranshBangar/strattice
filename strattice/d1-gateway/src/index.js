@@ -91,23 +91,60 @@ async function logOpsError(env, source, level, message, meta = null) {
     .run();
 }
 
-async function notifyOpsTelegram(env, text) {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.OPS_TELEGRAM_CHAT_ID) return;
+async function notifyOpsEmail(env, payload) {
   try {
-    await fetch(
-      `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
-      {
+    const r = await fetch("https://www.strattice.in/api/internal/ops-alert", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.GATEWAY_TOKEN}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (r.ok) return;
+  } catch {
+    // Web app may itself be down; fall back to direct Brevo/Resend if configured on the Worker.
+  }
+
+  if (!env.OPS_EMAIL_API_KEY || !env.OPS_ALERT_EMAIL) return;
+  const fromEmail = env.OPS_FROM_EMAIL || env.OPS_ALERT_EMAIL;
+  const subject = `[Strattice Ops] ${String(payload.status || "error").toUpperCase()}: ${payload.key}`;
+  const text = `${subject}\n\n${payload.message}\n\nTime: ${new Date().toUTCString()}`;
+  try {
+    if (String(env.OPS_EMAIL_API_KEY).startsWith("xkeysib-")) {
+      await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "api-key": env.OPS_EMAIL_API_KEY,
+          "content-type": "application/json",
+        },
         body: JSON.stringify({
-          chat_id: env.OPS_TELEGRAM_CHAT_ID,
-          text: String(text).slice(0, 3800),
+          sender: { name: "Strattice Ops", email: fromEmail },
+          to: [{ email: env.OPS_ALERT_EMAIL }],
+          subject,
+          textContent: text,
         }),
         signal: AbortSignal.timeout(5000),
+      });
+      return;
+    }
+    await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.OPS_EMAIL_API_KEY}`,
+        "content-type": "application/json",
       },
-    );
+      body: JSON.stringify({
+        from: `Strattice Ops <${fromEmail}>`,
+        to: [env.OPS_ALERT_EMAIL],
+        subject,
+        text,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
   } catch {
-    // Alert delivery failure must never break watchdog execution.
+    // Email delivery failure must never break watchdog execution.
   }
 }
 
@@ -133,7 +170,7 @@ async function updateAlertState(env, key, ok, message) {
       .run();
     if (prevStatus === "down") {
       await logOpsError(env, "watchdog", "info", `${key} recovered: ${message}`);
-      await notifyOpsTelegram(env, `[Strattice] RECOVERED (${key}): ${message}`);
+      await notifyOpsEmail(env, { key, status: "recovered", message });
     }
     return { status: "ok", failCount: 0, message };
   }
@@ -156,7 +193,12 @@ async function updateAlertState(env, key, ok, message) {
     await logOpsError(env, "watchdog", "error", `${key} down: ${message}`, {
       failCount: nextFails,
     });
-    await notifyOpsTelegram(env, `[Strattice] ALERT (${key}): ${message}`);
+    await notifyOpsEmail(env, {
+      key,
+      status: "down",
+      message,
+      details: { failCount: nextFails },
+    });
   }
   return { status: nextStatus, failCount: nextFails, message };
 }
@@ -320,16 +362,28 @@ const gateway = {
   async scheduled(controller, env, ctx) {
     if (controller.cron === "0 2 * * *") {
       ctx.waitUntil(
-        runBackup(env).catch((e) =>
-          logOpsError(env, "backup-cron", "error", e instanceof Error ? e.message : String(e)),
-        ),
+        runBackup(env).catch(async (e) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          await logOpsError(env, "backup-cron", "error", msg);
+          await notifyOpsEmail(env, {
+            key: "d1_backup",
+            status: "error",
+            message: msg,
+          });
+        }),
       );
       return;
     }
     ctx.waitUntil(
-      runWatchdog(env).catch((e) =>
-        logOpsError(env, "watchdog-cron", "error", e instanceof Error ? e.message : String(e)),
-      ),
+      runWatchdog(env).catch(async (e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        await logOpsError(env, "watchdog-cron", "error", msg);
+        await notifyOpsEmail(env, {
+          key: "watchdog_cron",
+          status: "error",
+          message: msg,
+        });
+      }),
     );
   },
 };

@@ -6,7 +6,11 @@ vi.mock("server-only", () => ({}));
 
 import { COINS, coinLogoSources, coinLogoUrl } from "../lib/coins";
 import { BASELINE_USD_RATES, getUsdRates, usdRate } from "../lib/fx";
-import { getFallbackEmailConfigs, type ResolvedEmailConfig } from "../lib/email";
+import {
+  getFallbackEmailConfigs,
+  sendOpsAlertEmail,
+  type ResolvedEmailConfig,
+} from "../lib/email";
 
 const PUBLIC_COINS_DIR = path.resolve(import.meta.dirname, "..", "public", "coins");
 
@@ -67,5 +71,15 @@ describe("stability & third-party independence", () => {
     const fallbacks = getFallbackEmailConfigs(primary);
     expect(fallbacks.map((f) => f.provider)).toEqual(["smtp", "webhook"]);
     expect(fallbacks.every((f) => f.configured)).toBe(true);
+  });
+
+  it("returns a structured error if ADMIN_EMAIL is missing for ops alert emails", async () => {
+    const res = await sendOpsAlertEmail({
+      key: "worker_heartbeat",
+      status: "down",
+      message: "heartbeat stale",
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain("ADMIN_EMAIL");
   });
 });
