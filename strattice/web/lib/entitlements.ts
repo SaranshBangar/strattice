@@ -16,15 +16,13 @@ export const ACTIVE_TEMPLATES = [
   "vol_expansion",
   "momentum",
   "tsmom",
-  "trend_regime",
   "supertrend",
-  "macd_trend",
 ] as const;
 /** RETIRED templates. Mean reversion loses net of India friction at EVERY tested
- *  altitude; v9 retired four trend templates that failed the deep multi-cycle,
- *  two-venue bar (ichimoku, ma_crossover, squeeze_breakout, sharpe_mom). Not offered
- *  for new adds; kept so legacy rows still resolve, render, and keep their exits
- *  managed until removed by the user. */
+ *  altitude; v9+ retired trend templates that failed or were trimmed from the core 6
+ *  (ichimoku, ma_crossover, squeeze_breakout, sharpe_mom, trend_regime, macd_trend).
+ *  Not offered for new adds; kept so legacy rows still resolve, render, and keep
+ *  their exits managed until removed by the user. */
 export const RETIRED_TEMPLATES = [
   "rsi",
   "fast_rsi",
@@ -33,6 +31,8 @@ export const RETIRED_TEMPLATES = [
   "ma_crossover",
   "squeeze_breakout",
   "sharpe_mom",
+  "trend_regime",
+  "macd_trend",
 ] as const;
 /** Everything the TS sim can simulate (active + retired). */
 export const BUILTIN_TEMPLATES = [
@@ -46,16 +46,16 @@ export const BUILTIN_TEMPLATES = [
  *  stop-loss + take-profit on every add (server-enforced in actions.ts). The v8
  *  study found the short side SUBTRACTS on this venue's history - the risk warning
  *  on each template says so. */
-export const SHORT_CAPABLE_TEMPLATES = ["donchian_ls"] as const;
-/** Experimental templates retired from new adds: ensemble_ls was negative on 5/7 INR
- *  pairs even long-only in the v9 deep study. Resolves for legacy rows only. */
-export const RETIRED_EXPERIMENTAL_TEMPLATES = ["ensemble_ls"] as const;
-/** Experimental templates: run in the bot's Python engine only (ML inference or
- *  long/short behavior the long-only browser sim cannot express), so there is no
- *  browser preview. Kept out of BUILTIN_TEMPLATES so the TS sim never tries. */
+export const SHORT_CAPABLE_TEMPLATES = [] as const;
+/** Experimental templates retired from new adds: resolves for legacy rows only. */
+export const RETIRED_EXPERIMENTAL_TEMPLATES = [
+  "donchian_ls",
+  "ensemble_ls",
+] as const;
+/** Experimental templates: run in the bot's Python engine only (ML inference),
+ *  so there is no browser preview. Kept out of BUILTIN_TEMPLATES so the TS sim never tries. */
 export const EXPERIMENTAL_TEMPLATES = [
   "hf_forecast",
-  ...SHORT_CAPABLE_TEMPLATES,
 ] as const;
 /** Everything a user may run: builtins + experimental + "custom" (user-built rule
  *  strategies, interpreted by bot/strategies/custom.py; the rule JSON lives in
@@ -71,10 +71,10 @@ export type ActiveTemplate = (typeof ACTIVE_TEMPLATES)[number];
 export type RetiredTemplate = (typeof RETIRED_TEMPLATES)[number];
 export type BuiltinTemplate = (typeof BUILTIN_TEMPLATES)[number];
 export type ExperimentalTemplate = (typeof EXPERIMENTAL_TEMPLATES)[number];
-export type ShortCapableTemplate = (typeof SHORT_CAPABLE_TEMPLATES)[number];
+export type ShortCapableTemplate = string;
 export type RetiredExperimentalTemplate =
   (typeof RETIRED_EXPERIMENTAL_TEMPLATES)[number];
-export const isShortCapable = (t: string): t is ShortCapableTemplate =>
+export const isShortCapable = (t: string): boolean =>
   (SHORT_CAPABLE_TEMPLATES as readonly string[]).includes(t);
 /** Templates pickable from the template cards (active + experimental; retired and
  *  "custom" are excluded, since custom has its own builder). */

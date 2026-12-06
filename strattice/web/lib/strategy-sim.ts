@@ -8,7 +8,6 @@
 import type {
   BuiltinTemplate,
   ExperimentalTemplate,
-  PickableTemplate,
   RetiredExperimentalTemplate,
 } from "./entitlements";
 
@@ -1556,7 +1555,7 @@ export function paramRuleError(
  *  enforces cross-field rules. Returns null when the result equals stock (nothing to store).
  *  Throws on cross-field violations so the caller can surface the message. */
 export function sanitizeParams(
-  template: PickableTemplate,
+  template: SimTemplate,
   input: unknown,
 ): Record<string, number> | null {
   if (input === null || input === undefined) return null;

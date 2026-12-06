@@ -39,9 +39,9 @@ import { EXCHANGE_META, marketFor, type Exchange } from "@/lib/exchanges";
 // ACTIVE = event-driven engines that fire on breakouts and expansions;
 // STEADY = engines with their own tighter exit line (shallower swings).
 // (Retired templates are never candidates, so only the active catalog is listed.)
-const SLOW = new Set(["trend_regime", "tsmom", "donchian_trend"]);
-const ACTIVE = new Set(["momentum", "vol_expansion", "macd_trend", "supertrend", "bb_breakout"]);
-const STEADY = new Set(["supertrend", "trend_regime", "bb_breakout"]);
+const SLOW = new Set(["tsmom", "donchian_trend"]);
+const ACTIVE = new Set(["momentum", "vol_expansion", "supertrend", "bb_breakout"]);
+const STEADY = new Set(["supertrend", "bb_breakout"]);
 
 const MIN_CLOSED = 3; // same live-history bar the ranked list uses
 

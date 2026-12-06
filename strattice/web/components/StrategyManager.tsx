@@ -312,8 +312,8 @@ export function StrategyManager({
         {!isPro && (
           <p className="mb-3 rounded-lg border border-accent/20 bg-accent/5 px-3.5 py-2 text-xs text-muted">
             {pricingEnforced
-              ? "Free accounts get Bollinger Breakout and Donchian Trend (1 active strategy max). Pro unlocks all 8 templates, Custom Builder, and unlimited strategies."
-              : "All 8 templates and Custom Builder are free through December. Templates tagged PRO require Pro starting 1 Jan 2027 (free 1 year for early-access users)."}
+              ? "Free accounts get Bollinger Breakout and Donchian Trend (1 active strategy max). Pro unlocks all 6 templates + AI Forecast, Custom Builder, and unlimited strategies."
+              : "All 6 templates, AI Forecast, and Custom Builder are free through December. Templates tagged PRO require Pro starting 1 Jan 2027 (free 1 year for early-access users)."}
           </p>
         )}
         <div

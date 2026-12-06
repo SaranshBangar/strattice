@@ -194,7 +194,6 @@ export const GLOSSARY_ENTRIES = [
     example:
       "A rising 50-day moving average shows an intermediate uptrend even when individual daily candles swing up and down.",
     aliases: ["moving average", "moving averages"],
-    relatedTemplate: "macd_trend",
   },
   {
     key: "sma",
@@ -217,7 +216,6 @@ export const GLOSSARY_ENTRIES = [
     example:
       "MACD compares a fast 12-day EMA against a slower 26-day EMA to spot shifts in trend momentum.",
     aliases: ["EMA", "EMA12", "EMA26", "exponential average"],
-    relatedTemplate: "macd_trend",
   },
   {
     key: "rsi",
@@ -240,7 +238,6 @@ export const GLOSSARY_ENTRIES = [
     example:
       "MACD Continuation waits for the MACD line to cross above its signal line while already above zero.",
     aliases: ["MACD"],
-    relatedTemplate: "macd_trend",
   },
   {
     key: "bollinger bands",

@@ -25,10 +25,11 @@ from dataclasses import dataclass
 # squeeze_breakout, sharpe_mom).
 ACTIVE_TEMPLATES = (
     "bb_breakout", "donchian_trend", "vol_expansion", "momentum", "tsmom",
-    "trend_regime", "supertrend", "macd_trend", "hf_forecast", "custom",
+    "supertrend", "hf_forecast", "custom",
 )
 RETIRED_TEMPLATES = ("rsi", "fast_rsi", "bb_reversion",
-                     "ichimoku", "ma_crossover", "squeeze_breakout", "sharpe_mom")
+                     "ichimoku", "ma_crossover", "squeeze_breakout", "sharpe_mom",
+                     "trend_regime", "macd_trend")
 # SHORT-CAPABLE research templates (v8): symmetric long/short trend modules. The live
 # spot engine acts on exact BUY/SELL only, so their SHORT side is inert; the long side
 # trades with the user's MANDATORY stop-loss/take-profit (enforced web-side, lifted

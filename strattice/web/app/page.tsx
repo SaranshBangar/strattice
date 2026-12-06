@@ -33,14 +33,12 @@ const STRATS: [keyof typeof STRATEGY_META, string][] = [
   ["vol_expansion", "BNB"],
   ["momentum", "BTC"],
   ["tsmom", "ETH"],
-  ["trend_regime", "DOGE"],
   ["supertrend", "BTC"],
-  ["macd_trend", "BNB"],
   ["hf_forecast", "BTC"],
 ];
 
 const NUMBERS: [string, string][] = [
-  ["8", "daily templates backtested from 2017 to 2026"],
+  ["6 + AI", "curated strategies backtested from 2017 to 2026"],
   ["4", "risk limits checked before every order"],
   ["0.24–1.5%", "round-trip exchange fees, GST, and TDS modeled"],
   ["₹0", "through December · Pro starts 1 Jan 2027"],
@@ -84,7 +82,7 @@ const COST_ROWS: [string, string, string][] = [
 ];
 
 const FEATURES: [string, string][] = [
-  ["8 tested templates", "Trend and breakout systems tested on 2017-2026 Binance and 2021-2026 CoinDCX data."],
+  ["6 tested templates + AI Forecast", "Trend and breakout systems tested on 2017-2026 Binance and 2021-2026 CoinDCX data."],
   ["Chart previews", "Simulated entries and exits plotted directly on historical candles."],
   ["Custom builder", "Combine your own entry conditions and backtest across four windows."],
   ["Analytics", "Equity curve, drawdown, win rate, and CSV exports in one place."],
@@ -115,7 +113,7 @@ const FAQ: [string, string][] = [
   ],
   [
     "How does pricing work?",
-    "Everything is free through December 2026. From 1 January 2027, Practice Mode with 2 starter templates and 1 active strategy stays free; Pro (₹199/mo, ₹999/6m, or ₹1,499/yr) unlocks live trading, all 8 templates, the Custom Builder, and unlimited strategies. Early-access accounts get 1 year of Pro free.",
+    "Everything is free through December 2026. From 1 January 2027, Practice Mode with 2 starter templates and 1 active strategy stays free; Pro (₹199/mo, ₹999/6m, or ₹1,499/yr) unlocks live trading, all 6 templates + AI Forecast, the Custom Builder, and unlimited strategies. Early-access accounts get 1 year of Pro free.",
   ],
 ];
 
@@ -421,7 +419,7 @@ export default function Home() {
             </div>
             <ul className="mt-4 space-y-2 text-sm text-fg">
               <li>• Live orders on CoinDCX &amp; Binance</li>
-              <li>• All 8 strategy templates</li>
+              <li>• All 6 strategy templates + AI Forecast</li>
               <li>• Custom Strategy Builder</li>
               <li>• Unlimited active strategies</li>
             </ul>

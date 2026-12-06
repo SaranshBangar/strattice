@@ -213,7 +213,7 @@ export async function addStrategiesAction(
     );
     if (disallowed) {
       throw new Error(
-        "Free accounts include Bollinger Breakout and Donchian Trend. Upgrade to Pro for all 8 templates and Custom Builder.",
+        "Free accounts include Bollinger Breakout and Donchian Trend. Upgrade to Pro for all 6 templates + AI Forecast and Custom Builder.",
       );
     }
     const enabledCount = existing.filter((s) => s.enabled).length;
