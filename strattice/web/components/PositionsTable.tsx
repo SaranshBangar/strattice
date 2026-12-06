@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import { Select } from "@/components/Select";
 import { CoinLogo } from "@/components/CoinLogo";
 import { strategyLabel } from "@/lib/strategies";
-import { fmt } from "@/lib/dashboard-format";
+import { marketLabel } from "@/lib/coins";
+import { fmt, fmtQty } from "@/lib/dashboard-format";
 
 export interface Position {
   strategy: string;
@@ -13,7 +14,7 @@ export interface Position {
 }
 
 type SortKey = "strategy" | "market" | "qty" | "avg_price" | "value";
-const prettyMarket = (m: string) => m.replace(/^I-/, "").replace("_", "/");
+const prettyMarket = marketLabel;
 
 function Th({
   label,
@@ -172,7 +173,7 @@ export function PositionsTable({ positions }: { positions: Position[] }) {
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono text-sm tnum text-dim">
-                    {fmt(p.qty)}
+                    {fmtQty(p.qty)}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono text-sm tnum text-dim">
                     {fmt(p.avg_price)}

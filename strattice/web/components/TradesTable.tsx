@@ -7,6 +7,8 @@ import { useSearchParams } from "next/navigation";
 import { Select } from "@/components/Select";
 import { CoinLogo } from "@/components/CoinLogo";
 import { strategyLabel } from "@/lib/strategies";
+import { marketLabel } from "@/lib/coins";
+import { fmtQty } from "@/lib/dashboard-format";
 import { csvCell } from "@/lib/csv";
 
 export interface Trade {
@@ -61,7 +63,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
       if (mode === "paper" && !t.dry_run) return false;
       if (
         q &&
-        !`${t.market} ${strategyLabel(t.strategy)} ${t.side} ${t.status}`
+        !`${t.market} ${marketLabel(t.market)} ${strategyLabel(t.strategy)} ${t.side} ${t.status}`
           .toLowerCase()
           .includes(q)
       )
@@ -317,7 +319,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
                       <td className="whitespace-nowrap px-4 py-2.5 font-mono text-dim">
                         <span className="inline-flex items-center gap-1.5">
                           <CoinLogo market={t.market} size={13} />
-                          {t.market}
+                          {marketLabel(t.market)}
                         </span>
                       </td>
                       <td
@@ -329,7 +331,7 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
                         {t.side?.toUpperCase()}
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tnum text-dim">
-                        {fmt(t.qty)}
+                        {fmtQty(t.qty)}
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tnum text-dim">
                         {fmt(t.price)}

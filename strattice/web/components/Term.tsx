@@ -30,7 +30,6 @@ export function Term({
 }: {
   k: GlossaryKey;
   children: ReactNode;
-  flip?: boolean;
 }) {
   const { enabled } = useLearningMode();
   const entry = GLOSSARY_BY_KEY[k];

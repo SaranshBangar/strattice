@@ -3,9 +3,10 @@
 // a user-chosen lookback, then summarizes by strategy (showing the top coin per
 // strategy) or by coin (showing the top strategy per coin), with smooth Radix UI
 // accordions to expand the remaining combos.
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import * as Accordion from "@radix-ui/react-accordion";
 import { ACTIVE_TEMPLATES, type ActiveTemplate } from "@/lib/entitlements";
+import { isFreeStarterTemplate } from "@/lib/pricing";
 import { STRATEGY_META } from "@/lib/strategies";
 import { simulate, FRICTION_PCT, type Candle } from "@/lib/strategy-sim";
 import { addStrategiesAction } from "@/app/actions";
@@ -50,10 +51,14 @@ export function BestStrategyFinder({
   markets,
   disabled,
   frictionPct = FRICTION_PCT,
+  isPro = true,
+  pricingEnforced = false,
 }: {
   markets: string[];
   disabled?: boolean;
   frictionPct?: number;
+  isPro?: boolean;
+  pricingEnforced?: boolean;
 }) {
   const [days, setDays] = useState<number>(730);
   const [busy, setBusy] = useState(false);
@@ -63,9 +68,19 @@ export function BestStrategyFinder({
   const [groupBy, setGroupBy] = useState<"strategy" | "coin">("strategy");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [adding, startAdd] = useTransition();
+  const abortRef = useRef<AbortController | null>(null);
   const toast = useToast();
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   async function run() {
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setBusy(true);
     setErr(null);
     setRows(null);
@@ -75,12 +90,15 @@ export function BestStrategyFinder({
         markets.map(async (m) => {
           const r = await fetch(
             `/api/candles?pair=${encodeURIComponent(m)}&interval=1d&limit=${LIMIT}`,
+            { signal: ac.signal },
           );
+          if (!r.ok) return { market: m, candles: [] as Candle[] };
           const j = await r.json().catch(() => ({}));
           const all = Array.isArray(j.candles) ? (j.candles as Candle[]) : [];
           return { market: m, candles: all.slice(-days) };
         }),
       );
+      if (ac.signal.aborted) return;
       const out: Row[] = [];
       for (const { market, candles } of per) {
         if (candles.length < 30) continue;
@@ -107,18 +125,21 @@ export function BestStrategyFinder({
         throw new Error("Could not load daily candles for any coin. Try again.");
       }
       out.sort(compareRows);
-      const best = out.find((r) => r.eligible);
+      const canAdd = (r: Row) =>
+        !pricingEnforced || isPro || isFreeStarterTemplate(r.template);
+      const best = out.find((r) => r.eligible && canAdd(r));
       setSel(best ? new Set([best.key]) : new Set());
       setRanDays(days);
       setRows(out);
     } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return;
       setErr(
         e instanceof Error
           ? e.message
           : "Could not run the comparison. Please try again.",
       );
     } finally {
-      setBusy(false);
+      if (abortRef.current === ac) setBusy(false);
     }
   }
 
@@ -389,6 +410,10 @@ export function BestStrategyFinder({
                           <tbody className="[&>tr:nth-child(odd)]:bg-white/[0.015]">
                             {group.items.map((r) => {
                               const checked = sel.has(r.key);
+                              const lockedPro =
+                                pricingEnforced &&
+                                !isPro &&
+                                !isFreeStarterTemplate(r.template);
                               return (
                                 <tr
                                   key={r.key}
@@ -398,9 +423,10 @@ export function BestStrategyFinder({
                                     <input
                                       type="checkbox"
                                       checked={checked}
+                                      disabled={lockedPro}
                                       onChange={() => toggle(r.key)}
                                       aria-label={`Add ${STRATEGY_META[r.template].label} on ${marketLabel(r.market)}`}
-                                      className="h-3.5 w-3.5 accent-accent align-middle"
+                                      className="h-3.5 w-3.5 accent-accent align-middle disabled:cursor-not-allowed disabled:opacity-40"
                                     />
                                   </td>
                                   <td className="py-1.5 pr-3">
@@ -411,6 +437,11 @@ export function BestStrategyFinder({
                                       </span>
                                     ) : (
                                       <span>{STRATEGY_META[r.template].label}</span>
+                                    )}
+                                    {lockedPro && (
+                                      <span className="ml-1.5 rounded-sm bg-accent/15 px-1 py-0.5 text-[9px] uppercase text-accent">
+                                        pro
+                                      </span>
                                     )}
                                     {!r.eligible && (
                                       <span

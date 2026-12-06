@@ -153,6 +153,11 @@ export function NotificationSettings({
                 Remove
               </button>
             </div>
+          ) : !initial.telegramConfigured ? (
+            <p className="mt-2.5 text-xs text-faint">
+              Telegram alerts are not active on this server yet. Email alerts
+              above are live.
+            </p>
           ) : (
             <div className="mt-3 space-y-3">
               <ol className="space-y-1.5 text-xs text-muted">
@@ -169,8 +174,23 @@ export function NotificationSettings({
                   to get your numeric chat id.
                 </li>
                 <li>
-                  2. Say hi to our alerts bot so it&apos;s allowed to message
-                  you, then paste the id below.
+                  2.{" "}
+                  {process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME ? (
+                    <>
+                      Send a message to{" "}
+                      <a
+                        href={`https://t.me/${process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-accent hover:text-accent-hi"
+                      >
+                        @{process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME}
+                      </a>
+                    </>
+                  ) : (
+                    "Start a chat with our alerts bot"
+                  )}{" "}
+                  so it can message you, then paste your id below.
                 </li>
               </ol>
               <div className="flex flex-wrap items-center gap-2">
@@ -188,18 +208,12 @@ export function NotificationSettings({
                   type="button"
                   onClick={connectTelegram}
                   disabled={pending || !draft.trim()}
-                  className="inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-muted"
                 >
                   {pending && <Spinner className="h-4 w-4" />}
                   Connect
                 </button>
               </div>
-              {!initial.telegramConfigured && (
-                <p className="text-xs text-faint">
-                  Telegram delivery isn&apos;t configured on the server yet -
-                  you can still save your id.
-                </p>
-              )}
             </div>
           )}
         </div>

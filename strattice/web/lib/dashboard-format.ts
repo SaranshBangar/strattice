@@ -9,7 +9,18 @@ export function fmt(n: number) {
   });
 }
 export function inr(n: number) {
-  return `₹${fmt(n)}`;
+  const sign = n < 0 ? "-" : "";
+  return `${sign}₹${fmt(Math.abs(n))}`;
+}
+/** Format a coin quantity without collapsing small fractional holdings (e.g. 0.0041 ETH) to 0.00. */
+export function fmtQty(n: number): string {
+  if (!Number.isFinite(n) || n === 0) return "0";
+  const abs = Math.abs(n);
+  const maxDigits =
+    abs >= 100 ? 2 : abs >= 1 ? 4 : abs >= 0.0001 ? 6 : 8;
+  return n.toLocaleString("en-IN", {
+    maximumFractionDigits: maxDigits,
+  });
 }
 /** Book-currency money: CoinDCX books are INR (₹, Indian grouping), Binance books are
  *  USDT ($, western grouping). Negative values keep the sign before the symbol. */

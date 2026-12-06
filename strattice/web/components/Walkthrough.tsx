@@ -66,6 +66,8 @@ export function Walkthrough() {
   const [open, setOpen] = useState(false);
   const [i, setI] = useState(0);
   const nextRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const close = useCallback((markSeen: boolean) => {
     if (markSeen) {
@@ -74,9 +76,18 @@ export function Walkthrough() {
       } catch {}
     }
     setOpen(false);
+    const prev = openerRef.current;
+    openerRef.current = null;
+    if (prev && typeof prev.focus === "function") {
+      requestAnimationFrame(() => prev.focus());
+    }
   }, []);
 
   const start = useCallback(() => {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setI(0);
     setOpen(true);
   }, []);
@@ -101,15 +112,40 @@ export function Walkthrough() {
     return () => window.removeEventListener(TOUR_EVENT, onTour);
   }, [start]);
 
-  // Keyboard nav while open.
+  // Keyboard nav + focus trap while open.
   useEffect(() => {
     if (!open) return;
     nextRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close(true);
-      else if (e.key === "ArrowRight")
+      if (e.key === "Escape") {
+        close(true);
+        return;
+      }
+      if (e.key === "ArrowRight") {
         setI((v) => Math.min(v + 1, STEPS.length - 1));
-      else if (e.key === "ArrowLeft") setI((v) => Math.max(v - 1, 0));
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        setI((v) => Math.max(v - 1, 0));
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const firstEl = focusables[0];
+        const lastEl = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === firstEl) {
+          e.preventDefault();
+          lastEl.focus();
+        } else if (!e.shiftKey && document.activeElement === lastEl) {
+          e.preventDefault();
+          firstEl.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -133,7 +169,10 @@ export function Walkthrough() {
         onClick={() => close(true)}
         className="absolute inset-0 bg-black/70 backdrop-blur-sm [animation:toastIn_.2s_ease-out]"
       />
-      <div className="relative w-full max-w-md overflow-hidden card shadow-2xl shadow-black/60 [animation:rise_.35s_ease-out_both]">
+      <div
+        ref={dialogRef}
+        className="relative w-full max-w-md overflow-hidden card shadow-2xl shadow-black/60 [animation:rise_.35s_ease-out_both]"
+      >
         <div className="flex items-start justify-between px-6 pt-6">
           <span className="grid h-11 w-11 place-items-center rounded-lg border border-accent/30 bg-accent/10 text-accent">
             {step.icon}

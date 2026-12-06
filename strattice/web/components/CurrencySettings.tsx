@@ -7,7 +7,7 @@ import { useToast } from "@/components/Toast";
 
 const OPTIONS = CURRENCIES.map((c) => ({
   value: c.code,
-  label: `${c.flag} ${c.code} · ${c.name}`,
+  label: `${c.code} (${c.symbol.trim()}) · ${c.name}`,
 }));
 
 export function CurrencySettings({ initial }: { initial: string }) {

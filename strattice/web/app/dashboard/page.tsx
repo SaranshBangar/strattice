@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getUser } from "@/lib/session";
@@ -21,7 +22,7 @@ import { StatWindowMenu } from "@/components/StatWindowMenu";
 import { WinRateDonut } from "@/components/charts";
 import { DrawdownCard } from "@/components/DrawdownCard";
 import { PnlHistogramCard } from "@/components/PnlHistogramCard";
-import { strategyLabel } from "@/lib/strategies";
+import { strategyLabel, templateFromEngineName } from "@/lib/strategies";
 import { usdRate } from "@/lib/fx";
 import { currencySymbol } from "@/lib/currencies";
 import { marketLabel } from "@/lib/coins";
@@ -38,39 +39,38 @@ export default async function DashboardPage() {
   if (!user) redirect("/sign-in");
 
   const fy = q.financialYear();
-  // Stat-card trend timeline (default 1 day). Read first so the windowed equity/daily series
-  // below can be bounded to it; only the trend sparklines (and the pro-view charts sharing
-  // these series) honor the window - the headline numbers stay latest/all-time.
-  const win = statWindow(await q.getStatWindow(user.id));
-  const sinceISO = windowSinceISO(win.hours);
+  // Fetch preferences alongside independent dashboard queries in one parallel batch,
+  // then load the window-bounded time series + FX conversion rate in one follow-up batch.
   const [
-    tier,
+    prefs,
     bot,
     equity,
     positions,
     trades,
-    series,
-    daily,
     breakdown,
     stats,
     strategies,
     creds,
     tax,
-    currency,
   ] = await Promise.all([
-    q.effectiveTier(user.id),
+    q.getUserPrefs(user.id),
     q.getBotState(user.id),
     q.latestEquity(user.id),
     q.openPositions(user.id),
     q.recentTrades(user.id, 500),
-    q.equitySeries(user.id, { sinceISO }),
-    q.dailyPnl(user.id, win.days),
     q.strategyBreakdown(user.id),
     q.tradeStats(user.id),
     q.listStrategies(user.id),
     q.credentialsLinked(user.id),
     q.taxSummary(user.id, fy.startISO, fy.endISO),
-    q.getCurrency(user.id),
+  ]);
+  const win = statWindow(prefs.statWindow);
+  const sinceISO = windowSinceISO(win.hours);
+  const currency = prefs.currency;
+  const [series, daily, rateRaw] = await Promise.all([
+    q.equitySeries(user.id, { sinceISO }),
+    q.dailyPnl(user.id, win.days),
+    usdRate(currency),
   ]);
   const trendCaption =
     win.key === "all" ? "All-time trends" : `Trends · last ${win.label}`;
@@ -79,7 +79,7 @@ export default async function DashboardPage() {
   const exMeta = EXCHANGE_META[creds.exchange];
   const quote = exMeta.quote;
   const inr = (n: number) => money(n, quote);
-  const rate = (await usdRate(currency)) ?? 1;
+  const rate = rateRaw ?? 1;
   const fx = { symbol: currencySymbol(currency), rate };
 
   const hbAge = bot.last_heartbeat
@@ -371,8 +371,8 @@ export default async function DashboardPage() {
             value={inr(hasLive ? stats.livePnl : stats.paperPnl)}
             sub={
               hasLive
-                ? `${stats.liveTrades} real-money trades · practice ${inr(stats.paperPnl)}`
-                : `${stats.paperTrades} practice trades · no real-money trades yet`
+                ? `${stats.liveTrades} real-money ${stats.liveTrades === 1 ? "trade" : "trades"} · practice ${inr(stats.paperPnl)}`
+                : `${stats.paperTrades} practice ${stats.paperTrades === 1 ? "trade" : "trades"} · no real-money trades yet`
             }
             hint="Running total of realized profit or loss from closed trades, after all fees. The line is the day-by-day cumulative."
             tone={
@@ -464,14 +464,16 @@ export default async function DashboardPage() {
       </div>
 
       {bot.last_error &&
-        (bot.last_error.includes("API keys look invalid") ? (
+        (/API keys look invalid|re-save in Account|credential|unreadable/i.test(
+          bot.last_error,
+        ) ? (
           <p className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
             <span>{bot.last_error}</span>
             <Link
               href="/account"
               className="font-medium underline underline-offset-2 hover:text-warn"
             >
-              Update API keys →
+              Open Account →
             </Link>
           </p>
         ) : (
@@ -485,7 +487,7 @@ export default async function DashboardPage() {
         <PnlHistogramCard daily={daily} quote={quote} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_1fr]">
         <section className="card">
           <div className="flex items-center gap-1.5 px-4 py-3">
             <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
@@ -499,16 +501,25 @@ export default async function DashboardPage() {
         </section>
 
         <DataTable
+          compact
           title="By strategy"
           head={["Strategy", "Market", "Status", "Trades", "Win%", "P&L"]}
           align={["left", "left", "left", "right", "right", "right"]}
           rows={breakdown.map((b): Cell[] => {
             const dec = b.wins + b.losses;
-            // Cross-reference against the live strategy list so a losing row also says
-            // whether it's still running - undefined means it's since been removed.
-            const live = strategies.find(
-              (s) => s.template === b.strategy && s.market === b.market,
-            );
+            const tplKey = templateFromEngineName(b.strategy);
+            // Cross-reference against live strategy rows (supports both legacy `<tpl>_<idx>`
+            // and immutable `<tpl>_<uuid12>` engine names, falling back to template + market).
+            const live =
+              strategies.find(
+                (s) =>
+                  b.strategy.endsWith(
+                    `_${s.id.replace(/-/g, "").slice(0, 12)}`,
+                  ) && s.market === b.market,
+              ) ??
+              strategies.find(
+                (s) => s.template === tplKey && s.market === b.market,
+              );
             const statusLabel = !live
               ? "removed"
               : live.enabled
@@ -559,7 +570,7 @@ export default async function DashboardPage() {
                 tone: "muted",
               },
               {
-                v: `${b.pnl > 0 ? "+" : ""}${fmt(b.pnl)}`,
+                v: `${b.pnl > 0 ? "+" : ""}${inr(b.pnl)}`,
                 align: "right",
                 tone: b.pnl < 0 ? "bad" : b.pnl > 0 ? "good" : "muted",
               },
@@ -573,7 +584,15 @@ export default async function DashboardPage() {
 
       <PositionsTable positions={positions as unknown as Position[]} />
 
-      <TradesTable trades={tradeRows} />
+      <Suspense
+        fallback={
+          <div className="card p-6 text-sm text-muted">
+            Loading trade history...
+          </div>
+        }
+      >
+        <TradesTable trades={tradeRows} />
+      </Suspense>
 
       {/* Tax ledger - LIVE sells only; paper trades are never tax events. */}
       <section className="card">

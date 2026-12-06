@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { simulateDca, type Candle, type DcaResult } from "@/lib/strategy-sim";
 import { DCA_META } from "@/lib/strategies";
-import { MARKETS, marketLabel } from "@/lib/coins";
+import { marketLabel } from "@/lib/coins";
+import { marketsFor, type Exchange } from "@/lib/exchanges";
 import { CoinLogo } from "@/components/CoinLogo";
 import { Select } from "@/components/Select";
 import { Spinner } from "@/components/Spinner";
@@ -14,11 +15,10 @@ const SCHEDULES = [
   { value: "14", label: "Every 2 weeks" },
   { value: "30", label: "Monthly" },
 ] as const;
-const AMOUNTS = ["500", "1000", "2500", "5000"] as const;
+const INR_AMOUNTS = ["500", "1000", "2500", "5000"] as const;
+const USD_AMOUNTS = ["10", "25", "50", "100"] as const;
 const LIMIT = 1000; // ≈ 33 months of daily bars
 
-const inr = (n: number) =>
-  `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const pct = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 
 function Stat({
@@ -48,12 +48,24 @@ function Stat({
   );
 }
 
-export function DcaPreview() {
+export function DcaPreview({ exchange = "coindcx" }: { exchange?: Exchange }) {
+  const isUsd = exchange === "binance";
+  const MARKETS = useMemo(() => marketsFor(exchange), [exchange]);
+  const AMOUNTS = isUsd ? USD_AMOUNTS : INR_AMOUNTS;
+  const fmtMoney = (n: number) =>
+    isUsd
+      ? `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`
+      : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+
   const [market, setMarket] = useState(MARKETS[0]);
   const [every, setEvery] = useState<string>("7");
-  const [amount, setAmount] = useState<string>("1000");
+  const [amount, setAmount] = useState<string>(isUsd ? "25" : "1000");
   const [candles, setCandles] = useState<Candle[]>([]);
   const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
+
+  useEffect(() => {
+    setMarket((cur) => (MARKETS.includes(cur) ? cur : MARKETS[0]));
+  }, [MARKETS]);
 
   useEffect(() => {
     let alive = true;
@@ -139,7 +151,7 @@ export function DcaPreview() {
           onChange={setAmount}
           options={AMOUNTS.map((a) => ({
             value: a,
-            label: `${inr(Number(a))} per buy`,
+            label: `${fmtMoney(Number(a))} per buy`,
           }))}
         />
         {status === "ok" && (
@@ -163,12 +175,12 @@ export function DcaPreview() {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <Stat
               label="Contributed"
-              value={inr(sim.invested)}
-              hint={`${sim.buys.length} buys of ${inr(Number(amount))}`}
+              value={fmtMoney(sim.invested)}
+              hint={`${sim.buys.length} buys of ${fmtMoney(Number(amount))}`}
             />
             <Stat
               label="Value now"
-              value={inr(sim.finalValue)}
+              value={fmtMoney(sim.finalValue)}
               tone={sim.finalValue >= sim.invested ? "good" : "bad"}
               hint="Mark-to-market at the last close"
             />
@@ -176,7 +188,11 @@ export function DcaPreview() {
               label="Net if sold"
               value={pct(sim.netIfSoldPct)}
               tone={sim.netIfSoldPct >= 0 ? "good" : "bad"}
-              hint="After sell-side friction: exchange fee + GST + 1% TDS. Gains taxed at 30% (India VDA) on top."
+              hint={
+                isUsd
+                  ? "After simulated exchange friction on buys and sells"
+                  : "After sell-side friction: exchange fee + GST + 1% TDS. Gains taxed at 30% (India VDA) on top."
+              }
             />
             <Stat
               label="Lump sum"
@@ -199,7 +215,7 @@ export function DcaPreview() {
             style={{ height: 220, display: "block" }}
             className="rounded-md bg-inset"
             role="img"
-            aria-label={`Recurring ${inr(Number(amount))} buys on ${market}: contributions versus portfolio value over ${months} months`}
+            aria-label={`Recurring ${fmtMoney(Number(amount))} buys on ${market}: contributions versus portfolio value over ${months} months`}
           >
             <path
               d={chart.investedPath}

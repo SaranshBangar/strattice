@@ -274,7 +274,7 @@ export function StrategyBuilder({
     }));
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {/* header: name + market + save */}
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -317,9 +317,9 @@ export function StrategyBuilder({
         </p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[380px_1fr]">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
         {/* ---- left: the builder ---- */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <section className="card">
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="eyebrow">Entry conditions - all must be true</h2>
@@ -462,7 +462,7 @@ export function StrategyBuilder({
         </div>
 
         {/* ---- right: live preview + analysis ---- */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <section className="card p-4">
             {cleanDef ? (
               <StrategyPreview

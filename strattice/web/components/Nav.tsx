@@ -72,18 +72,22 @@ export function Nav() {
       <nav className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
         <Link
           href="/"
+          aria-label="Strattice"
           onClick={() => setOpen(false)}
           className="flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {/* eslint-disable-next-line @next/next/no-img-element -- static SVG, no optimization needed */}
           <img
             src="/strattice-logo-transparent.svg"
-            alt="Strattice"
+            alt=""
             className="h-7 w-7"
             width={28}
             height={28}
           />
-          <span className="font-display text-sm font-semibold tracking-tight text-fg">
+          <span
+            aria-hidden="true"
+            className="font-display text-sm font-semibold tracking-tight text-fg"
+          >
             stra<span className="text-accent">tt</span>ice
           </span>
         </Link>

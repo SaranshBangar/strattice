@@ -20,7 +20,11 @@ import {
   type PickableTemplate,
   type Template,
 } from "@/lib/entitlements";
-import { STRATEGY_META, strategyLabel } from "@/lib/strategies";
+import {
+  STRATEGY_META,
+  strategyLabel,
+  templateFromEngineName,
+} from "@/lib/strategies";
 import {
   TEMPLATE_CONFIG,
   paramRuleError,
@@ -46,7 +50,7 @@ import { isFreeStarterTemplate } from "@/lib/pricing";
 import { StrategyAutoPick } from "@/components/StrategyAutoPick";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
-import { inr } from "@/lib/dashboard-format";
+import { money } from "@/lib/dashboard-format";
 
 function ParamInput({
   spec,
@@ -102,9 +106,9 @@ function ConfigRow({ k, v }: { k: string; v: string }) {
 // realized P&L, so we fall back to its backtested return instead.
 const MIN_CLOSED = 3;
 
-// Engine strategy names are "<template>_<idx>" (worker/config_gen.py); the trades read
-// model keys P&L by that name, so strip the index to match a stored template row.
-const templateOf = (engineName: string) => engineName.replace(/_\d+$/, "");
+// Engine strategy names are "<template>_<idx>" or "<template>_<uuid12>" (worker/config_gen.py);
+// the trades read model keys P&L by that name, so resolve back to template id.
+const templateOf = templateFromEngineName;
 
 export function StrategyManager({
   strategies,
@@ -293,7 +297,7 @@ export function StrategyManager({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {/* 1 · pick a template */}
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -393,6 +397,8 @@ export function StrategyManager({
             markets={MARKETS}
             disabled={pending}
             frictionPct={EXCHANGE_META[exchange].frictionPct}
+            isPro={isPro}
+            pricingEnforced={pricingEnforced}
           />
         </div>
       </section>
@@ -551,9 +557,9 @@ export function StrategyManager({
           </div>
         )}
 
-        <div className="grid gap-0 lg:grid-cols-[320px_1fr]">
+        <div className="grid min-w-0 gap-0 lg:grid-cols-[320px_minmax(0,1fr)]">
           {/* config sidebar */}
-          <div className="space-y-4 p-4">
+          <div className="min-w-0 space-y-4 p-4">
             <div>
               <h3 className="font-mono text-[10px] uppercase tracking-wider text-faint">
                 Enters when
@@ -642,7 +648,7 @@ export function StrategyManager({
           </div>
 
           {/* live preview */}
-          <div className="p-4">
+          <div className="min-w-0 p-4">
             {tplShort ? (
               <div className="grid h-[300px] place-items-center rounded-md border border-dashed border-line px-6 text-center text-sm text-muted">
                 <div>
@@ -687,7 +693,7 @@ export function StrategyManager({
       </section>
 
       {/* 3 · your strategies: ranked by profit (backtest as a fallback for thin data) */}
-      <section className="card">
+      <section className="card min-w-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <div className="flex items-center gap-2">
             <h2 className="eyebrow">03 · Your strategies</h2>
@@ -696,7 +702,8 @@ export function StrategyManager({
             </span>
           </div>
           <span className="font-mono text-[11px] text-faint">
-            {strategies.filter((s) => s.enabled).length} active · no cap
+            {strategies.filter((s) => s.enabled).length} active ·{" "}
+            {pricingEnforced && !isPro ? "1 max on Free" : "no cap"}
           </span>
         </div>
         {/* guided auto-selection: answer a few questions, get a recommended
@@ -762,7 +769,7 @@ export function StrategyManager({
                   <li
                     key={s.id}
                     className={[
-                      "flex items-center gap-3 px-4 py-3 transition-colors",
+                      "flex flex-wrap items-center gap-3 px-4 py-3 transition-colors sm:flex-nowrap",
                       checked ? "bg-accent/[0.06]" : "",
                     ].join(" ")}
                   >
@@ -803,8 +810,8 @@ export function StrategyManager({
                             ].join(" ")}
                             title="Realized P&L from your executed trades"
                           >
-                            {pnl >= 0 ? "+" : ""}
-                            {inr(pnl)}
+                            {pnl > 0 ? "+" : ""}
+                            {money(pnl, exchange === "binance" ? "USDT" : "INR")}
                           </span>
                         ) : backtest !== undefined ? (
                           <span
@@ -883,7 +890,15 @@ export function StrategyManager({
                           )
                             return;
                           run(
-                            () => removeStrategyAction(s.id),
+                            async () => {
+                              await removeStrategyAction(s.id);
+                              setSelected((cur) => {
+                                if (!cur.has(s.id)) return cur;
+                                const next = new Set(cur);
+                                next.delete(s.id);
+                                return next;
+                              });
+                            },
                             "Strategy removed",
                           );
                         }}

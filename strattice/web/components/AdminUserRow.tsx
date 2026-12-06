@@ -1,7 +1,7 @@
 "use client";
 // One editable row in the admin user table. Tier changes and the bot kill-switch
 // call server actions that re-verify admin server-side.
-import { Fragment, useState, useTransition } from "react";
+import { Fragment, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Select } from "@/components/Select";
 import {
@@ -28,6 +28,7 @@ function joined(v: number | null): string {
     day: "2-digit",
     month: "short",
     year: "2-digit",
+    timeZone: "Asia/Kolkata",
   });
 }
 function daysLeft(periodEnd: number | null, nowMs: number): string {
@@ -47,6 +48,13 @@ export function AdminUserRow({
   const [pending, start] = useTransition();
   const [tier, setTier] = useState(u.tier === "free" ? "free" : "pro");
   const [suppressed, setSuppressed] = useState(!!u.email_suppressed);
+  const [confirmStop, setConfirmStop] = useState(false);
+
+  useEffect(() => {
+    setTier(u.tier === "free" ? "free" : "pro");
+    setSuppressed(!!u.email_suppressed);
+    setConfirmStop(false);
+  }, [u.tier, u.email_suppressed, u.bot_active]);
   const [emailOpen, setEmailOpen] = useState(false);
   const [tplId, setTplId] = useState(STRATTICE_EMAIL_TEMPLATES[1].id);
   const [subject, setSubject] = useState(STRATTICE_EMAIL_TEMPLATES[1].subject);
@@ -77,10 +85,12 @@ export function AdminUserRow({
   }
   function stopBot() {
     setErr(null);
+    setConfirmStop(false);
     start(async () => {
       try {
         await adminDisableBotAction(u.id);
         toast(`Stopped ${u.email}'s bot`, "success");
+        router.refresh();
       } catch (e: any) {
         setErr(e?.message ?? "failed");
         toast(e?.message ?? "Couldn't stop bot", "error");
@@ -244,15 +254,36 @@ export function AdminUserRow({
             >
               {emailOpen ? "Close email" : "Email"}
             </button>
-            <button
-              type="button"
-              onClick={stopBot}
-              disabled={pending || !u.bot_active}
-              className="rounded-md bg-white/5 px-2.5 py-1 text-xs font-medium text-dim transition-colors hover:bg-loss/10 hover:text-loss focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:cursor-not-allowed disabled:opacity-40"
-              title={u.bot_active ? "Force this user's bot off" : "Bot already off"}
-            >
-              Stop bot
-            </button>
+            {!confirmStop ? (
+              <button
+                type="button"
+                onClick={() => setConfirmStop(true)}
+                disabled={pending || !u.bot_active}
+                className="whitespace-nowrap rounded-md bg-white/5 px-2.5 py-1 text-xs font-medium text-dim transition-colors hover:bg-loss/10 hover:text-loss focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:cursor-not-allowed disabled:opacity-40"
+                title={u.bot_active ? "Force this user's bot off" : "Bot already off"}
+              >
+                Stop bot
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={stopBot}
+                  disabled={pending}
+                  className="whitespace-nowrap rounded-md bg-loss/15 px-2 py-1 text-xs font-medium text-loss transition-colors hover:bg-loss/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-loss disabled:opacity-40"
+                >
+                  Confirm stop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmStop(false)}
+                  disabled={pending}
+                  className="whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted hover:text-fg"
+                >
+                  Cancel
+                </button>
+              </span>
+            )}
           </div>
         </td>
       </tr>

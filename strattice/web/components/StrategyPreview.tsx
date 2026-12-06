@@ -41,10 +41,10 @@ const C = {
 // intervals zoom in for detail, but entries, exits and returns are NOT what
 // the engine would have done there. Marked in the picker.
 const INTERVALS: Record<string, string> = {
-  "1d": "≈ 33 months · live interval",
-  "4h": "≈ 24 weeks",
-  "1h": "≈ 6 weeks",
-  "15m": "≈ 10 days",
+  "1d": "≈ 33m · live",
+  "4h": "≈ 24w",
+  "1h": "≈ 6w",
+  "15m": "≈ 10d",
 };
 const LIMIT = 1000;
 
@@ -55,12 +55,17 @@ const pct = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 function tsShort(t: number, interval: string) {
   const d = new Date(t);
   return interval === "1d" || interval === "4h"
-    ? d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+    ? d.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        timeZone: "Asia/Kolkata",
+      })
     : d.toLocaleString("en-IN", {
         day: "2-digit",
         month: "short",
         hour: "2-digit",
         minute: "2-digit",
+        timeZone: "Asia/Kolkata",
       });
 }
 
@@ -271,16 +276,24 @@ export function StrategyPreview({
   const last = candles.length ? candles[candles.length - 1].c : 0;
 
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       {/* header: pair + last price + window picker */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-baseline gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <span className="font-mono text-sm font-semibold text-fg">
             {marketLabel(pair)}
           </span>
           {status === "ok" && (
             <span className="font-mono text-sm tnum text-dim">
               ${fmt(last)}
+            </span>
+          )}
+          {pair.endsWith("_INR") && (
+            <span
+              className="rounded-sm bg-inset px-1.5 py-0.5 font-mono text-[10px] text-faint"
+              title="Simulated on Binance USDT candles; signal timing and % returns match INR pairs"
+            >
+              USD chart
             </span>
           )}
           <span className="font-mono text-[11px] text-faint">
@@ -291,7 +304,7 @@ export function StrategyPreview({
                 : `${n} × ${interval.toUpperCase()} bars · ${INTERVALS[interval]}`}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2">
           {canLog && status === "ok" && (
             <button
               onClick={() => setLogPref(!logScale)}
@@ -429,8 +442,8 @@ export function StrategyPreview({
           Simulating on live candles…
         </div>
       ) : (
-        <div>
-          <div className="grid" style={{ gridTemplateColumns: "4.5rem 1fr" }}>
+        <div className="min-w-0">
+          <div className="grid min-w-0" style={{ gridTemplateColumns: "3.75rem minmax(0, 1fr)" }}>
             {/* Y axis */}
             <div className="relative" style={{ height: 300 }}>
               {yTicks.map((v, i) => (
@@ -610,6 +623,7 @@ export function StrategyPreview({
                     {new Date(hc.t).toLocaleString("en-IN", {
                       dateStyle: "medium",
                       timeStyle: interval === "1d" ? undefined : "short",
+                      timeZone: "Asia/Kolkata",
                     })}
                   </div>
                   <div className="mt-0.5 tnum text-dim">
@@ -668,7 +682,7 @@ export function StrategyPreview({
       {status === "ok" &&
         (trades.length ? (
           <div className="overflow-hidden rounded-md bg-inset">
-            <div className="max-h-44 overflow-y-auto">
+            <div className="max-h-44 overflow-auto">
               <table className="w-full text-left font-mono text-[11px]">
                 <thead className="sticky top-0 bg-inset text-faint">
                   <tr>

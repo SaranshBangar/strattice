@@ -420,7 +420,7 @@ export function AdminEmailService({
   }
 
   const previewGreetingName =
-    preview?.recipients[0]?.name?.split(/\s+/)[0] || "Trader";
+    preview?.recipients[0]?.name?.trim().split(/\s+/)[0] || "Trader";
 
   return (
     <div className="space-y-6">
@@ -564,7 +564,7 @@ export function AdminEmailService({
               <span className="font-semibold text-fg">
                 {previewLoading
                   ? "Calculating matching audience…"
-                  : `${count.toLocaleString()} matching ${count === 1 ? "recipient" : "recipients"}`}
+                  : `${count.toLocaleString("en-IN")} matching ${count === 1 ? "recipient" : "recipients"}`}
               </span>
               {preview && preview.recipients.length > 0 && (
                 <button
@@ -707,14 +707,17 @@ export function AdminEmailService({
             </label>
           </div>
 
-          <label className="block space-y-1">
+          <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className={labelClass}>Message body</span>
+              <label htmlFor="email-body-input" className={labelClass}>
+                Message body
+              </label>
               <span className="font-mono text-[10px] text-faint">
                 {body.length} / 4000
               </span>
             </div>
             <textarea
+              id="email-body-input"
               rows={5}
               maxLength={4000}
               value={body}
@@ -722,7 +725,7 @@ export function AdminEmailService({
               placeholder="Write in clear paragraphs separated by blank lines…"
               className={`${inputClass} resize-y leading-relaxed`}
             />
-          </label>
+          </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="space-y-1">
@@ -767,7 +770,7 @@ export function AdminEmailService({
               onChange={(e) => setPersonalizeGreeting(e.target.checked)}
               className="h-3.5 w-3.5 accent-accent"
             />
-            Greet each recipient by first name (e.g. &ldquo;Hi {previewGreetingName},&rdquo;)
+            {`Greet each recipient by first name (e.g. "Hi ${previewGreetingName},")`}
           </label>
         </div>
 
@@ -848,13 +851,13 @@ export function AdminEmailService({
               className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45"
             >
               {sending && <Spinner className="h-3.5 w-3.5" />}
-              Send {kind} email to {count.toLocaleString()}{" "}
+              Send {kind} email to {count.toLocaleString("en-IN")}{" "}
               {count === 1 ? "user" : "users"}
             </button>
           ) : (
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2">
               <span className="text-xs text-warn">
-                Confirm sending to {count.toLocaleString()} users via{" "}
+                Confirm sending to {count.toLocaleString("en-IN")} users via{" "}
                 {PROVIDER_LABELS[overview.provider]}?
               </span>
               <button
