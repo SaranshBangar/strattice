@@ -322,6 +322,32 @@ class Client:
         m = self.markets().get(pair)
         return m.get("coindcx_name", pair) if m else pair
 
+    @staticmethod
+    def _normalize_order(resp: dict) -> dict:
+        if not isinstance(resp, dict):
+            return {}
+        raw_orders = resp.get("orders")
+        orders = raw_orders if isinstance(raw_orders, list) and raw_orders else [resp]
+        norm_orders = []
+        for item in orders:
+            if not isinstance(item, dict):
+                continue
+            o = dict(item)
+            if o.get("filled_quantity") is None and o.get("executed_quantity") is None:
+                tq = o.get("total_quantity")
+                rq = o.get("remaining_quantity")
+                if tq is not None and rq is not None:
+                    try:
+                        o["filled_quantity"] = max(0.0, float(tq) - float(rq))
+                    except (TypeError, ValueError):
+                        pass
+            norm_orders.append(o)
+        if isinstance(raw_orders, list) and raw_orders:
+            out = dict(resp)
+            out["orders"] = norm_orders
+            return out
+        return norm_orders[0] if norm_orders else {}
+
     def create_order(self, *, market: str, side: str, qty: float,
                      order_type: str = "market_order", price: float | None = None,
                      client_order_id: str | None = None) -> dict:
@@ -333,15 +359,16 @@ class Client:
             payload["price_per_unit"] = price
         if client_order_id:
             payload["client_order_id"] = client_order_id
-        return self._signed("/exchange/v1/orders/create", payload)
+        return self._normalize_order(self._signed("/exchange/v1/orders/create", payload))
 
     def order_status(self, *, client_order_id: str, market: str | None = None) -> dict | None:
         """Look up an order by our own client_order_id. None if the exchange has no such
         order (i.e. a lost-confirmation POST never actually landed). Used by the boot
         reconciliation pass to heal bot.db after a crash mid-order."""
         try:
-            return self._signed("/exchange/v1/orders/status",
+            resp = self._signed("/exchange/v1/orders/status",
                                 {"client_order_id": client_order_id})
+            return self._normalize_order(resp)
         except CoinDCXError as e:
             msg = str(e)
             # A 404/not-found means the order never reached the books - a definitive answer.

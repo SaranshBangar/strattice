@@ -288,16 +288,21 @@ def update_peak(strategy: str, market: str, price: float) -> None:
         )
 
 
+def _mode_dry_run() -> int:
+    return 0 if config.LIVE else 1
+
+
 def today_stats() -> dict:
     """Risk accounting for the current UTC day, rebuilt from the orders/positions tables."""
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    mode = _mode_dry_run()
     with _lock, _conn() as c:
         row = c.execute(
             """SELECT COUNT(*) AS n, COALESCE(SUM(realized_pnl),0) AS pnl,
                       COALESCE(SUM(tds),0) AS tds,
                       COALESCE(SUM(side='buy'),0) AS buys
-               FROM orders WHERE status IN ('placed','dry_run') AND day=?""",
-            (day,),
+               FROM orders WHERE status IN ('placed','dry_run') AND dry_run=? AND day=?""",
+            (mode, day),
         ).fetchone()
         exposure = c.execute(
             "SELECT COALESCE(SUM(ABS(qty)*avg_price),0) AS exp FROM positions"
@@ -313,12 +318,13 @@ def consecutive_losses(days: int = 90) -> int:
     Buys are excluded (their realized_pnl is just the entry fee). Feeds the optional
     max_consecutive_losses_halt breaker."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    mode = _mode_dry_run()
     with _lock, _conn() as c:
         rows = c.execute(
             """SELECT realized_pnl FROM orders
-               WHERE status IN ('placed','dry_run') AND side='sell' AND ts >= ?
+               WHERE status IN ('placed','dry_run') AND dry_run=? AND side='sell' AND ts >= ?
                ORDER BY id DESC LIMIT 100""",
-            (cutoff,),
+            (mode, cutoff),
         ).fetchall()
     n = 0
     for r in rows:
@@ -331,11 +337,12 @@ def consecutive_losses(days: int = 90) -> int:
 
 def strategy_realized(strategy: str) -> float:
     """All-time realized P&L for ONE strategy (its sleeve equity delta)."""
+    mode = _mode_dry_run()
     with _lock, _conn() as c:
         return c.execute(
             "SELECT COALESCE(SUM(realized_pnl),0) AS pnl FROM orders "
-            "WHERE status IN ('placed','dry_run') AND strategy=?",
-            (strategy,),
+            "WHERE status IN ('placed','dry_run') AND dry_run=? AND strategy=?",
+            (mode, strategy),
         ).fetchone()["pnl"]
 
 
@@ -376,13 +383,26 @@ def set_cooldown_until(strategy: str, market: str, until_ts: int) -> None:
         )
 
 
-def total_realized() -> float:
-    """All-time realized P&L (placed/dry_run), for simulated-equity accounting."""
+def total_realized(dry_run: bool | None = None) -> float:
+    """All-time realized P&L (placed/dry_run), isolated per mode when dry_run is None."""
+    mode = _mode_dry_run() if dry_run is None else (1 if dry_run else 0)
     with _lock, _conn() as c:
         return c.execute(
             "SELECT COALESCE(SUM(realized_pnl),0) AS pnl FROM orders "
-            "WHERE status IN ('placed','dry_run')"
+            "WHERE status IN ('placed','dry_run') AND dry_run=?",
+            (mode,),
         ).fetchone()["pnl"]
+
+
+def total_tds(dry_run: bool | None = None) -> float:
+    """All-time TDS cash drag (placed/dry_run), isolated per mode."""
+    mode = _mode_dry_run() if dry_run is None else (1 if dry_run else 0)
+    with _lock, _conn() as c:
+        return c.execute(
+            "SELECT COALESCE(SUM(tds),0) AS tds FROM orders "
+            "WHERE status IN ('placed','dry_run') AND dry_run=?",
+            (mode,),
+        ).fetchone()["tds"]
 
 
 def equity_peak() -> float:

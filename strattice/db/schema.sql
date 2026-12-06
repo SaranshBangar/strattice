@@ -185,6 +185,7 @@ create table if not exists positions (
   avg_price  real not null,
   peak_price real not null default 0,
   entry_ts   integer not null default 0,
+  dry_run    integer,
   primary key (user_id, strategy, market)
 );
 

@@ -47,7 +47,7 @@ def _fill_from(resp: dict) -> tuple[float, float, str]:
     o = _order_payload(resp)
     status = str(o.get("status", "")).lower()
     qty = 0.0
-    for k in ("filled_quantity", "executed_quantity", "total_quantity"):
+    for k in ("filled_quantity", "executed_quantity"):
         try:
             v = float(o.get(k) or 0.0)
         except (TypeError, ValueError):
@@ -56,7 +56,12 @@ def _fill_from(resp: dict) -> tuple[float, float, str]:
             qty = v
             break
     price = 0.0
-    for k in ("avg_price", "average_price", "price_per_unit", "price"):
+    price_keys = (
+        ("avg_price", "average_price", "price_per_unit", "price")
+        if (qty > 0 and status in _FILLED_STATES)
+        else ("avg_price", "average_price")
+    )
+    for k in price_keys:
         try:
             v = float(o.get(k) or 0.0)
         except (TypeError, ValueError):

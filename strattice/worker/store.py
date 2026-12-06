@@ -147,7 +147,7 @@ def active_users(db: D1) -> list[dict]:
     for batch in _chunked(uids, 90):
         placeholders = ",".join("?" for _ in batch)
         strat_rows = db.query(
-            f"""select user_id, template, market, params, enabled, weight from user_strategies
+            f"""select id, user_id, template, market, params, enabled, weight from user_strategies
                where user_id in ({placeholders}) order by user_id, position, created_at""",
             list(batch),
         )
@@ -295,32 +295,38 @@ def _chunked(seq, n):
         yield seq[i:i + n]
 
 
-_hydrated_users: set[str] = set()
-_published_coids: dict[str, set[str]] = {}
+_hydrated_users: set[tuple[str, int]] = set()
+_published_trade_sig: dict[str, dict[str, tuple]] = {}
+_notified_settled_coids: dict[str, set[str]] = {}
 _last_positions_sig: dict[str, tuple] = {}
 _last_meta_sig: dict[str, tuple] = {}
 _last_equity_state: dict[str, tuple[float, float, int, float]] = {}  # uid -> (eq, unr, trades_today, monotonic_ts)
 _last_prune_at = 0.0
 
 
-def mark_user_ready(user_id: str) -> None:
-    _hydrated_users.add(user_id)
+def mark_user_ready(user_id: str, live: bool = False) -> None:
+    _hydrated_users.add((user_id, 0 if live else 1))
 
 
 def reset_user_cache(user_id: str) -> None:
-    _hydrated_users.discard(user_id)
-    _published_coids.pop(user_id, None)
+    _hydrated_users.discard((user_id, 0))
+    _hydrated_users.discard((user_id, 1))
+    _published_trade_sig.pop(user_id, None)
+    _notified_settled_coids.pop(user_id, None)
     _last_positions_sig.pop(user_id, None)
     _last_meta_sig.pop(user_id, None)
     _last_equity_state.pop(user_id, None)
 
 
-def _positions_sig(positions: list[dict]) -> tuple:
-    return tuple(sorted(
-        (p["strategy"], p["market"], p["qty"], p["avg_price"],
-         float(p.get("peak_price", 0.0) or 0.0), int(p.get("entry_ts", 0) or 0))
-        for p in positions
-    ))
+def _positions_sig(positions: list[dict], dry_run: int = 1) -> tuple:
+    return (
+        dry_run,
+        tuple(sorted(
+            (p["strategy"], p["market"], p["qty"], p["avg_price"],
+             float(p.get("peak_price", 0.0) or 0.0), int(p.get("entry_ts", 0) or 0))
+            for p in positions
+        )),
+    )
 
 
 _EQUITY_INSERT = (
@@ -340,6 +346,7 @@ _ENGINE_META_DDL = """create table if not exists engine_meta (
 def _ensure_positions_cols(db: D1) -> None:
     _ignore_dup(db, "alter table positions add column peak_price real not null default 0")
     _ignore_dup(db, "alter table positions add column entry_ts integer not null default 0")
+    _ignore_dup(db, "alter table positions add column dry_run integer")
 
 
 def _with_engine_meta(db: D1, fn):
@@ -380,33 +387,61 @@ def _should_write_equity(user_id: str, equity: dict) -> bool:
     return (now - p_ts) >= _EQUITY_SNAPSHOT_INTERVAL
 
 
-def hydrate_user_db(db: D1, user_id: str, db_path: Path) -> bool:
-    """Rebuild local bot.db from D1 when running on an ephemeral container filesystem.
-    Restores orders (idempotency & daily stats), open positions (qty, avg_price,
-    peak_price, entry_ts), and meta (equity_peak, sleeve_peak, cooldowns, ladders)."""
+def _trade_sig(t: dict) -> tuple:
+    return (
+        str(t["status"]),
+        round(float(t["qty"]), 8),
+        round(float(t.get("pnl", t.get("realized_pnl", 0.0))), 4),
+    )
+
+
+def hydrate_user_db(db: D1, user_id: str, db_path: Path, *, live: bool = False) -> bool:
+    """Rebuild mode-specific engine SQLite from D1 on ephemeral container startup.
+    Isolates Practice Mode (dry_run=1) from Live Mode (dry_run=0) orders and positions."""
+    mode_dry_run = 0 if live else 1
     if db_path.exists():
-        mark_user_ready(user_id)
+        mark_user_ready(user_id, live=live)
         return False
 
     trades = db.query(
         """select client_order_id, ts, strategy, market, side, qty, price, notional,
                   status, dry_run, realized_pnl, tds
-           from trades where user_id = ? order by ts desc limit 1000""",
-        [user_id],
+           from trades where user_id = ? and dry_run = ? order by ts desc limit 1000""",
+        [user_id, mode_dry_run],
+    )
+    pos_sql = (
+        """select p.strategy, p.market, p.qty, p.avg_price, p.peak_price, p.entry_ts
+           from positions p
+           where p.user_id = ? and p.qty != 0
+             and (
+               p.dry_run = 0
+               or (p.dry_run is null and exists (
+                 select 1 from trades t
+                 where t.user_id = p.user_id and t.strategy = p.strategy
+                   and t.market = p.market and t.dry_run = 0
+               ))
+             )"""
+        if live
+        else
+        """select p.strategy, p.market, p.qty, p.avg_price, p.peak_price, p.entry_ts
+           from positions p
+           where p.user_id = ? and p.qty != 0
+             and (
+               p.dry_run = 1
+               or (p.dry_run is null and not exists (
+                 select 1 from trades t
+                 where t.user_id = p.user_id and t.strategy = p.strategy
+                   and t.market = p.market and t.dry_run = 0
+               ))
+             )"""
     )
     try:
-        positions = db.query(
-            "select strategy, market, qty, avg_price, peak_price, entry_ts from positions where user_id = ? and qty != 0",
-            [user_id],
-        )
+        positions = db.query(pos_sql, [user_id])
     except RuntimeError as e:
         if "no such column" not in str(e):
             raise
         _ensure_positions_cols(db)
-        positions = db.query(
-            "select strategy, market, qty, avg_price, peak_price, entry_ts from positions where user_id = ? and qty != 0",
-            [user_id],
-        )
+        positions = db.query(pos_sql, [user_id])
     meta_rows = _with_engine_meta(
         db,
         lambda: db.query("select key, value from engine_meta where user_id = ?", [user_id]),
@@ -495,32 +530,40 @@ def hydrate_user_db(db: D1, user_id: str, db_path: Path) -> bool:
         os.chmod(tmp, 0o600)
     os.replace(tmp, db_path)
 
-    _published_coids[user_id] = {t["client_order_id"] for t in trades}
+    sig_map = _published_trade_sig.setdefault(user_id, {})
+    notified = _notified_settled_coids.setdefault(user_id, set())
+    for t in trades:
+        sig_map[t["client_order_id"]] = _trade_sig(t)
+        if t["status"] in ("placed", "dry_run"):
+            notified.add(t["client_order_id"])
     _last_positions_sig[user_id] = _positions_sig([
         {"strategy": p["strategy"], "market": p["market"], "qty": p["qty"],
          "avg_price": p["avg_price"],
          "peak_price": float(p.get("peak_price") or p["avg_price"]),
          "entry_ts": int(p.get("entry_ts") or 0)}
         for p in positions
-    ])
+    ], mode_dry_run)
     _last_meta_sig[user_id] = tuple(sorted((m["key"], str(m["value"])) for m in meta_rows))
-    mark_user_ready(user_id)
+    mark_user_ready(user_id, live=live)
     logging.getLogger("store").info(
-        "hydrated %s from D1: %d orders, %d positions, %d meta keys",
-        user_id[:8], len(trades), len(positions), len(meta_rows),
+        "hydrated %s (live=%s) from D1: %d orders, %d positions, %d meta keys",
+        user_id[:8], live, len(trades), len(positions), len(meta_rows),
     )
     return True
 
 
 def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
-            equity: dict, meta: dict[str, float] | None = None) -> None:
+            equity: dict, meta: dict[str, float] | None = None, *, live: bool = False) -> None:
     """Upsert the read model from a user's engine SQLite projection.
     Chunked to stay strictly <= 100 D1 bound parameters per statement."""
     global _last_prune_at
 
-    known_coids = _published_coids.setdefault(user_id, set())
-    pending_trades = [t for t in trades if t["coid"] not in known_coids]
-    new_coids: set[str] = set()
+    mode_dry_run = 0 if live else 1
+    sig_map = _published_trade_sig.setdefault(user_id, {})
+    notified = _notified_settled_coids.setdefault(user_id, set())
+    pending_trades = [t for t in trades if sig_map.get(t["coid"]) != _trade_sig(t)]
+    notify_candidates: list[dict] = []
+
     # 14 bound params per row -> max 7 rows/batch = 98 params (<= 100 D1 limit).
     for batch in _chunked(pending_trades, 7):
         params = []
@@ -528,45 +571,72 @@ def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
             params += [str(uuid.uuid4()), user_id, t["coid"], t["strategy"], t["market"],
                        t["side"], t["qty"], t["price"], t["notional"], t["status"],
                        int(t["dry_run"]), t["pnl"], t["tds"], t["ts"]]
-        rows = db.query(
+        db.query(
             "insert into trades(id,user_id,client_order_id,strategy,market,side,qty,price,"
             "notional,status,dry_run,realized_pnl,tds,ts) values "
             + ",".join("(?,?,?,?,?,?,?,?,?,?,?,?,?,?)" for _ in batch)
-            + " on conflict(user_id,client_order_id) do nothing returning client_order_id",
+            + " on conflict(user_id,client_order_id) do update set "
+              "status=excluded.status, qty=excluded.qty, price=excluded.price, "
+              "notional=excluded.notional, realized_pnl=excluded.realized_pnl, "
+              "tds=excluded.tds",
             params,
         )
-        new_coids.update(r["client_order_id"] for r in rows or [])
-        known_coids.update(t["coid"] for t in batch)
-    if len(known_coids) > 1000:
-        _published_coids[user_id] = {t["coid"] for t in trades}
+        for t in batch:
+            sig_map[t["coid"]] = _trade_sig(t)
+            if t["status"] in ("placed", "dry_run") and t["coid"] not in notified:
+                notify_candidates.append(t)
+                notified.add(t["coid"])
+    if len(sig_map) > 1000:
+        _published_trade_sig[user_id] = {t["coid"]: _trade_sig(t) for t in trades}
+        _notified_settled_coids[user_id] = {
+            t["coid"] for t in trades if t["status"] in ("placed", "dry_run")
+        }
 
-    if new_coids:
-        _notify_trades(user_id, [t for t in trades if t["coid"] in new_coids])
+    if notify_candidates:
+        _notify_trades(user_id, notify_candidates)
 
-    sig = _positions_sig(positions)
+    sig = _positions_sig(positions, mode_dry_run)
     # Never wipe D1 positions if this user's local DB wasn't hydrated yet.
-    if _last_positions_sig.get(user_id) != sig and (positions or user_id in _hydrated_users):
-        db.query("delete from positions where user_id = ?", [user_id])
-        # 7 bound params per row -> max 14 rows/batch = 98 params (<= 100 D1 limit).
-        for batch in _chunked(positions, 14):
-            params = []
-            for p in batch:
-                params += [user_id, p["strategy"], p["market"], p["qty"], p["avg_price"],
-                           float(p.get("peak_price", 0.0) or 0.0), int(p.get("entry_ts", 0) or 0)]
-            try:
+    if _last_positions_sig.get(user_id) != sig and (positions or (user_id, mode_dry_run) in _hydrated_users):
+        def _upsert_positions() -> None:
+            # 8 bound params per row -> max 12 rows/batch = 96 params (<= 100 D1 limit).
+            for batch in _chunked(positions, 12):
+                params = []
+                for p in batch:
+                    params += [
+                        user_id, p["strategy"], p["market"], p["qty"], p["avg_price"],
+                        float(p.get("peak_price", 0.0) or 0.0),
+                        int(p.get("entry_ts", 0) or 0),
+                        mode_dry_run,
+                    ]
                 db.query(
-                    "insert into positions(user_id,strategy,market,qty,avg_price,peak_price,entry_ts) values "
-                    + ",".join("(?,?,?,?,?,?,?)" for _ in batch),
+                    "insert into positions(user_id,strategy,market,qty,avg_price,peak_price,entry_ts,dry_run) values "
+                    + ",".join("(?,?,?,?,?,?,?,?)" for _ in batch)
+                    + " on conflict(user_id,strategy,market) do update set "
+                      "qty=excluded.qty, avg_price=excluded.avg_price, "
+                      "peak_price=excluded.peak_price, entry_ts=excluded.entry_ts, "
+                      "dry_run=excluded.dry_run",
                     params,
                 )
-            except RuntimeError as e:
-                if "no such column" not in str(e):
-                    raise
-                _ensure_positions_cols(db)
+
+        try:
+            _upsert_positions()
+        except RuntimeError as e:
+            if "no such column" not in str(e) and "has no column named" not in str(e):
+                raise
+            _ensure_positions_cols(db)
+            _upsert_positions()
+
+        existing_rows = db.query(
+            "select strategy, market from positions where user_id = ?",
+            [user_id],
+        )
+        desired_keys = {(p["strategy"], p["market"]) for p in positions}
+        for row in existing_rows:
+            if (row["strategy"], row["market"]) not in desired_keys:
                 db.query(
-                    "insert into positions(user_id,strategy,market,qty,avg_price,peak_price,entry_ts) values "
-                    + ",".join("(?,?,?,?,?,?,?)" for _ in batch),
-                    params,
+                    "delete from positions where user_id = ? and strategy = ? and market = ?",
+                    [user_id, row["strategy"], row["market"]],
                 )
         _last_positions_sig[user_id] = sig
 
@@ -574,10 +644,7 @@ def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
         meta_sig = tuple(sorted((str(k), str(v)) for k, v in meta.items()))
         if _last_meta_sig.get(user_id) != meta_sig:
             items = list(meta.items())
-            _with_engine_meta(
-                db, lambda: db.query("delete from engine_meta where user_id = ?", [user_id])
-            )
-            # 3 bound params per row -> max 30 rows/batch = 90 params.
+            # Upsert first, then delete stale keys so D1 never observes an empty gap.
             for batch in _chunked(items, 30):
                 params = []
                 for k, v in batch:
@@ -586,10 +653,26 @@ def publish(db: D1, user_id: str, trades: list[dict], positions: list[dict],
                     db,
                     lambda b=batch, p=params: db.query(
                         "insert into engine_meta(user_id,key,value) values "
-                        + ",".join("(?,?,?)" for _ in b),
+                        + ",".join("(?,?,?)" for _ in b)
+                        + " on conflict(user_id,key) do update set "
+                          "value=excluded.value, updated_at=datetime('now')",
                         p,
                     ),
                 )
+            existing_meta = _with_engine_meta(
+                db,
+                lambda: db.query("select key from engine_meta where user_id = ?", [user_id]),
+            )
+            desired_meta = {str(k) for k, _ in items}
+            for row in existing_meta:
+                if row["key"] not in desired_meta:
+                    _with_engine_meta(
+                        db,
+                        lambda k=row["key"]: db.query(
+                            "delete from engine_meta where user_id = ? and key = ?",
+                            [user_id, k],
+                        ),
+                    )
             _last_meta_sig[user_id] = meta_sig
 
     if _should_write_equity(user_id, equity):

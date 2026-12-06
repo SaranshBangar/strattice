@@ -17,14 +17,14 @@ export const ENGINE_INTERVAL = "1d";
 export const GUARDRAILS: [string, string][] = [
   [
     "Hard stop-loss",
-    "Every strategy carries an automatic stop-loss (5–7%), checked automatically every minute so losses stay capped.",
+    "Every strategy carries a hard stop-loss (7-10% on stock daily templates, up to 20% on custom strategies), checked on each daily close.",
   ],
   [
     "ATR trail / take-profit",
     "Winners are exit-managed: chandelier trail or a fixed target, per template.",
   ],
   [
-    `Daily loss halt · −${DAILY_LOSS_HALT_PCT}%`,
+    `Daily loss halt · -${DAILY_LOSS_HALT_PCT}%`,
     `If realized losses reach ${DAILY_LOSS_HALT_PCT}% of equity in a day, trading stops until the next day.`,
   ],
   [
@@ -33,6 +33,6 @@ export const GUARDRAILS: [string, string][] = [
   ],
   [
     "Instant stop",
-    "Turning the bot off stops new trades within a minute; open trades are still managed until they close.",
+    "Turning the bot off stops the engine within a minute. Disable individual strategies instead if you want open trades to keep running exit rules.",
   ],
 ];

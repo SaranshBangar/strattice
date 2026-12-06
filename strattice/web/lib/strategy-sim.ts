@@ -1631,12 +1631,11 @@ export function runSim(
       if (close <= entryPrice * (1 - stopLossPct)) reason = "stop";
       else if (takeProfitPct > 0 && close >= entryPrice * (1 + takeProfitPct))
         reason = "target";
+      else if (maxHoldBars > 0 && i - entryIdx >= maxHoldBars) reason = "time";
       else if (chandelierK > 0) {
         const a = atr(candles, i, atrPeriod);
         if (a !== null && close <= peak - chandelierK * a) reason = "trail";
       }
-      if (!reason && maxHoldBars > 0 && i - entryIdx >= maxHoldBars)
-        reason = "time";
       // strategy-signal exit (regime-holding templates): protective exits take
       // precedence, same as the live engine.
       if (!reason && canExitSignal && canExitSignal(candles, closes, i))

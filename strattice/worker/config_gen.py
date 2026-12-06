@@ -341,15 +341,37 @@ _BASE = {
 }
 
 
+def _required_candle_limit(strategies: list[dict]) -> int:
+    max_need = 350
+    for s in strategies:
+        p = s.get("params") or {}
+        if not isinstance(p, dict):
+            continue
+        for k in ("regime_period", "period", "slow", "lookback", "context"):
+            v = p.get(k)
+            if isinstance(v, (int, float)) and math.isfinite(v):
+                max_need = max(max_need, int(v))
+        if isinstance(p.get("rules"), list):
+            for r in p["rules"]:
+                if isinstance(r, dict):
+                    for rk in ("period", "slow", "lookback"):
+                        rv = r.get(rk)
+                        if isinstance(rv, (int, float)) and math.isfinite(rv):
+                            max_need = max(max_need, int(rv))
+    return max(400, min(1000, max_need + 50))
+
+
 def _strategy_spec(idx: int, s: dict, exchange: str = "coindcx") -> dict:
     """One desired-strategy row -> a config.yaml strategy block (defaults merged, params
     overridable only because entitlements already nulled params for non-custom tiers)."""
     tpl = s["template"]
     d = TEMPLATE_DEFAULTS[tpl]
     params = _clean_params(tpl, s.get("params"))
+    sid = s.get("id")
+    clean_id = re.sub(r"[^A-Za-z0-9]", "", str(sid))[:12] if sid else ""
     name = s.get("name")
     if not (isinstance(name, str) and _NAME_RE.match(name)):
-        name = f"{tpl}_{idx}"
+        name = f"{tpl}_{clean_id}" if clean_id else f"{tpl}_{idx}"
     market = s.get("market")
     if not (isinstance(market, str) and _MARKET_RE.match(market)):
         market = d["market"]  # malformed/non-spot market id -> template's proven default
@@ -358,7 +380,7 @@ def _strategy_spec(idx: int, s: dict, exchange: str = "coindcx") -> dict:
         "name": name,
         "module": tpl,
         "enabled": bool(s.get("enabled", True)),
-        "weight": _clamp(s.get("weight", 1.0), 0.0, 10.0, 1.0),
+        "weight": _clamp(s.get("weight", 1.0), 0.0, 1000.0, 1.0),
         "market": market,
         "stop_loss_pct": d["stop_loss_pct"], "take_profit_pct": d["take_profit_pct"],
         "chandelier_k": d["chandelier_k"], "atr_period": d["atr_period"],
@@ -375,7 +397,7 @@ def _strategy_spec(idx: int, s: dict, exchange: str = "coindcx") -> dict:
         spec["atr_period"] = int(_clamp(e.get("atr_period"), 2, 50, d["atr_period"]))
         spec["max_hold_bars"] = int(_clamp(e.get("max_hold_bars"), 0, 500, d["max_hold_bars"]))
         if isinstance(params.get("name"), str) and params["name"].strip():
-            spec["name"] = f"custom_{idx}"  # engine name stays machine-safe; display name lives in the def
+            spec["name"] = f"custom_{clean_id}" if clean_id else f"custom_{idx}"
     elif tpl in ("donchian_ls", "ensemble_ls"):
         # short-capable templates: the mandatory user SL/TP rides in params (web-enforced);
         # lift it into the exit layer with the same defensive clamps as custom exits.
@@ -444,6 +466,7 @@ def build_config(tier: str, requested: list[dict], *, kill_switch_file: str,
         # never emit an empty strategies list (engine would idle but log oddly): give the default off.
         _strategy_spec(0, {"template": entitlements.DEFAULT_TEMPLATE, "enabled": False}, ex)
     ]
+    cfg["engine"] = {**cfg["engine"], "candle_limit": _required_candle_limit(cfg["strategies"])}
     return cfg
 
 
