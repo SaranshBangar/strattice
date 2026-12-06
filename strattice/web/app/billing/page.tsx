@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getUser } from "@/lib/session";
@@ -8,12 +9,18 @@ export const metadata: Metadata = {
 };
 import * as q from "@/lib/queries";
 import {
+  bindReferralFromCookie,
+  evaluatePromoForUser,
+  getUserReferralSummary,
+} from "@/lib/coupon-queries";
+import {
   isCheckoutEnabled,
   isPricingEnforced,
   isProTier,
 } from "@/lib/pricing";
 import { CancelSubscription } from "@/components/CancelSubscription";
 import { ProPlanCards } from "@/components/ProPlanCards";
+import { ReferralCard } from "@/components/ReferralCard";
 
 export const dynamic = "force-dynamic";
 
@@ -21,13 +28,47 @@ export default async function BillingPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
 
-  const [tier, sub] = await Promise.all([
+  const [cookieStore, reqHeaders] = await Promise.all([cookies(), headers()]);
+  const refCookie = cookieStore.get("strattice_ref")?.value ?? "";
+  if (refCookie) {
+    const rawIp =
+      reqHeaders.get("x-vercel-forwarded-for")?.split(",")[0].trim() ??
+      reqHeaders.get("cf-connecting-ip")?.trim() ??
+      reqHeaders.get("x-real-ip")?.trim() ??
+      reqHeaders.get("x-forwarded-for")?.split(",")[0].trim() ??
+      null;
+    await bindReferralFromCookie({
+      userId: user.id,
+      userEmail: user.email,
+      rawCode: refCookie,
+      rawIp,
+    }).catch(() => {});
+  }
+
+  const [tier, sub, referralSummary] = await Promise.all([
     q.effectiveTier(user.id),
     q.getSubscription(user.id),
+    getUserReferralSummary(user.id).catch(() => null),
   ]);
   const pro = isProTier(tier.name);
   const enforced = isPricingEnforced();
   const checkoutEnabled = isCheckoutEnabled();
+
+  const initialPromoCode =
+    checkoutEnabled && referralSummary?.pendingFriendReferralCode
+      ? referralSummary.pendingFriendReferralCode
+      : null;
+  const initialPromoPreview = initialPromoCode
+    ? await evaluatePromoForUser({
+        userId: user.id,
+        userEmail: user.email,
+        planId: "pro_yearly",
+        rawCode: initialPromoCode,
+      }).catch(() => null)
+    : null;
+  const appOrigin = (
+    process.env.BETTER_AUTH_URL || "https://www.strattice.in"
+  ).replace(/\/+$/, "");
 
   const canCancel =
     !!sub?.cashfree_sub_id &&
@@ -150,7 +191,13 @@ export default async function BillingPage() {
         checkoutEnabled={checkoutEnabled}
         isPro={pro}
         pricingEnforced={enforced}
+        initialPromoCode={initialPromoCode}
+        initialPromoPreview={initialPromoPreview}
       />
+
+      {referralSummary && (
+        <ReferralCard summary={referralSummary} origin={appOrigin} />
+      )}
 
       {canCancel && (
         <section className="card p-6">

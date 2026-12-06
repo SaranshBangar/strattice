@@ -4,6 +4,10 @@ import { cancelSubscription, verifyWebhook } from "@/lib/cashfree";
 import { resolveTier } from "@/lib/entitlements";
 import { PRO_PLANS, isProPlanId } from "@/lib/pricing";
 import * as q from "@/lib/queries";
+import {
+  releasePromoOnWebhookFailure,
+  settlePromoOnWebhookPayment,
+} from "@/lib/coupon-queries";
 import { sendBillingEmail } from "@/lib/email";
 
 export const runtime = "nodejs"; // needs node crypto + raw body
@@ -95,12 +99,19 @@ export async function POST(req: Request) {
       const payStatus = String(payObj?.payment_status ?? "").toUpperCase();
       const payCurrency = String(payObj?.payment_currency ?? "INR").toUpperCase();
       const payAmount = Number(payObj?.payment_amount ?? 0);
+      const expectedAmount =
+        checkout?.expected_amount_inr != null
+          ? Number(checkout.expected_amount_inr)
+          : (plan?.priceInr ?? 0);
+      const totalDurationDays =
+        (plan?.durationDays ?? 0) +
+        Math.max(0, Number(checkout?.bonus_days ?? 0));
 
       if (
         !plan ||
         payStatus !== "SUCCESS" ||
         payCurrency !== "INR" ||
-        payAmount < plan.priceInr
+        payAmount < expectedAmount
       ) {
         await q.markBillingEventProcessed(eventId);
         return NextResponse.json({
@@ -117,9 +128,29 @@ export async function POST(req: Request) {
       await q.activatePrepaidPassFromWebhook({
         userId,
         orderId,
-        durationDays: plan.durationDays,
+        durationDays: totalDurationDays,
         eventTs,
       });
+      const settlement = await settlePromoOnWebhookPayment({
+        orderId,
+        userId,
+        paidAmountInr: payAmount,
+        eventTs,
+      });
+      if (
+        settlement.referralRewarded?.referrerEmail &&
+        settlement.referralRewarded.bonusDays > 0
+      ) {
+        const refEmail = settlement.referralRewarded.referrerEmail;
+        const refDays = settlement.referralRewarded.bonusDays;
+        after(() =>
+          sendBillingEmail(
+            refEmail,
+            "active",
+            `Pro (+${refDays} referral bonus days)`,
+          ).catch(() => {}),
+        );
+      }
       if (prevSubId) {
         after(async () => {
           await cancelSubscription(prevSubId).catch((e) =>
@@ -137,6 +168,7 @@ export async function POST(req: Request) {
       }
     } else if (T.includes("FAIL")) {
       await q.markCheckoutStatus(orderId, "failed");
+      await releasePromoOnWebhookFailure(orderId);
     }
 
     await q.markBillingEventProcessed(eventId);

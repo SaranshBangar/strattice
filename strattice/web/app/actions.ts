@@ -1,8 +1,31 @@
 "use server";
 import { randomUUID } from "crypto";
+import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { getUser, requireUserId, requireAdmin } from "@/lib/session";
 import * as q from "@/lib/queries";
+import { rateLimitStore } from "@/lib/rate-limit-store";
+import {
+  type CouponRedemptionRow,
+  type CouponRow,
+  type DiscountType,
+  type PromoPreviewResult,
+  type ReferralSettings,
+} from "@/lib/coupons";
+import {
+  createCouponAdmin,
+  createCouponBatchAdmin,
+  deleteCouponAdmin,
+  evaluatePromoForUser,
+  listCouponRedemptionsAdmin,
+  redeemCompedCouponOrder,
+  releasePromoOnWebhookFailure,
+  reservePromoForOrder,
+  resolveReferralAdmin,
+  toggleCouponActiveAdmin,
+  updateCouponAdmin,
+  updateReferralSettingsAdmin,
+} from "@/lib/coupon-queries";
 import {
   createPrepaidOrder,
   createSubscription,
@@ -460,15 +483,74 @@ export async function setStatWindowAction(statWindow: string) {
   revalidatePath("/dashboard");
 }
 
-// ---------- billing (Cashfree hybrid: Monthly AutoPay + Prepaid 6m/1y Orders) ----------
+// ---------- billing (Cashfree hybrid + Coupons & Referrals) ----------
+async function getRawClientIp(): Promise<string | null> {
+  try {
+    const h = await headers();
+    const vff = h.get("x-vercel-forwarded-for");
+    if (vff) return vff.split(",")[0].trim();
+    const cf = h.get("cf-connecting-ip");
+    if (cf) return cf.trim();
+    const realIp = h.get("x-real-ip");
+    if (realIp) return realIp.trim();
+    const xff = h.get("x-forwarded-for");
+    if (xff) return xff.split(",")[0].trim();
+  } catch {
+    // headers() can throw in non-request contexts during tests.
+  }
+  return null;
+}
+
+export async function previewPromoCodeAction(
+  planId: ProPlanId,
+  rawCode: string,
+): Promise<PromoPreviewResult> {
+  if (!isCheckoutEnabled()) {
+    return {
+      ok: false,
+      error: "Checkout is not open yet. Everything is free during December preview.",
+    };
+  }
+  const user = await getUser();
+  if (!user) return { ok: false, error: "Sign in to apply a code." };
+  if (typeof planId !== "string" || !isProPlanId(planId)) {
+    return { ok: false, error: "Select a valid Pro plan." };
+  }
+  const lim = await rateLimitStore.consume(`promo:${user.id}`, {
+    window: 600,
+    max: 30,
+  });
+  if (!lim.allowed) {
+    return {
+      ok: false,
+      error: `Too many code checks. Wait ${lim.retryAfter ?? 60}s and try again.`,
+    };
+  }
+  return evaluatePromoForUser({
+    userId: user.id,
+    userEmail: user.email,
+    planId,
+    rawCode: String(rawCode ?? ""),
+  });
+}
+
 export async function startProCheckoutAction(
   planId: ProPlanId,
   phone: string,
-): Promise<{
-  kind: "subscription" | "order";
-  sessionId: string;
-  mode: typeof cashfreeMode;
-}> {
+  promoCode?: string,
+): Promise<
+  | {
+      kind: "subscription" | "order";
+      sessionId: string;
+      mode: typeof cashfreeMode;
+    }
+  | {
+      kind: "comped";
+      orderId: string;
+      validUntilUnix: number;
+      totalDays: number;
+    }
+> {
   if (!isCheckoutEnabled()) {
     throw new Error(
       "Paid Pro checkout opens on 1 January 2027. Everything is free during December early access.",
@@ -479,6 +561,51 @@ export async function startProCheckoutAction(
   if (typeof planId !== "string" || !isProPlanId(planId)) {
     throw new Error("Select a valid Pro plan.");
   }
+
+  const trimmedCode = String(promoCode ?? "").trim();
+  let promoPreview: (PromoPreviewResult & { ok: true }) | null = null;
+  if (trimmedCode) {
+    const lim = await rateLimitStore.consume(`promo:${user.id}`, {
+      window: 600,
+      max: 30,
+    });
+    if (!lim.allowed) {
+      throw new Error(
+        `Too many code checks. Wait ${lim.retryAfter ?? 60}s and try again.`,
+      );
+    }
+    const evaluated = await evaluatePromoForUser({
+      userId: user.id,
+      userEmail: user.email,
+      planId,
+      rawCode: trimmedCode,
+    });
+    if (!evaluated.ok) {
+      throw new Error(evaluated.error);
+    }
+    promoPreview = evaluated;
+
+    // 100%-off comped coupons activate directly without Cashfree.
+    if (promoPreview.kind === "coupon" && promoPreview.isFreeComp) {
+      const comped = await redeemCompedCouponOrder({
+        userId: user.id,
+        userEmail: user.email,
+        planId,
+        rawCode: trimmedCode,
+      });
+      revalidatePath("/billing");
+      revalidatePath("/dashboard");
+      revalidatePath("/strategies");
+      revalidatePath("/account");
+      return {
+        kind: "comped",
+        orderId: comped.orderId,
+        validUntilUnix: comped.validUntilUnix,
+        totalDays: comped.totalDays,
+      };
+    }
+  }
+
   const cleanPhone = String(phone || "").trim();
   if (!/^\d{10}$/.test(cleanPhone)) {
     throw new Error("Enter a valid 10-digit Indian mobile number.");
@@ -495,10 +622,13 @@ export async function startProCheckoutAction(
     phone: cleanPhone,
   };
 
+  // Discounted or bonus-day checkouts always route through PG Orders so Cashfree
+  // charges the exact server-computed final amount.
   if (
-    plan.billingType === "subscription" ||
-    (plan.id === "pro_monthly" &&
-      process.env.CASHFREE_SUBSCRIPTIONS_ENABLED === "true")
+    !promoPreview &&
+    (plan.billingType === "subscription" ||
+      (plan.id === "pro_monthly" &&
+        process.env.CASHFREE_SUBSCRIPTIONS_ENABLED === "true"))
   ) {
     const subscriptionId = `sub_${Date.now()}_${randomUUID().slice(0, 8)}`;
     await q.createPendingSubscription(user.id, subscriptionId, "pro");
@@ -517,20 +647,48 @@ export async function startProCheckoutAction(
   }
 
   const orderId = `ord_${Date.now()}_${randomUUID().slice(0, 8)}`;
-  await q.createPendingSubscription(user.id, orderId, plan.id);
-  const res = await createPrepaidOrder({
-    orderId,
-    userId: user.id,
-    planId: plan.id,
-    amountInr: plan.priceInr,
-    customer,
-    returnUrl: `${base}/billing?order=${orderId}`,
-  });
-  return {
-    kind: "order",
-    sessionId: res.payment_session_id,
-    mode: cashfreeMode,
-  };
+  let chargeAmount = plan.priceInr;
+  if (promoPreview) {
+    const rawIp = await getRawClientIp();
+    const reserved = await reservePromoForOrder({
+      orderId,
+      userId: user.id,
+      userEmail: user.email,
+      planId,
+      rawCode: trimmedCode,
+      rawIp,
+    });
+    chargeAmount = reserved.finalAmountInr;
+  } else {
+    await q.createPendingSubscription(user.id, orderId, plan.id, {
+      baseAmountInr: plan.priceInr,
+      discountInr: 0,
+      expectedAmountInr: plan.priceInr,
+      bonusDays: 0,
+    });
+  }
+
+  try {
+    const res = await createPrepaidOrder({
+      orderId,
+      userId: user.id,
+      planId: plan.id,
+      amountInr: chargeAmount,
+      customer,
+      returnUrl: `${base}/billing?order=${orderId}`,
+    });
+    return {
+      kind: "order",
+      sessionId: res.payment_session_id,
+      mode: cashfreeMode,
+    };
+  } catch (e) {
+    await q.markCheckoutStatus(orderId, "failed").catch(() => {});
+    if (promoPreview) {
+      await releasePromoOnWebhookFailure(orderId).catch(() => {});
+    }
+    throw e;
+  }
 }
 
 export async function startSubscriptionAction(tier: string, phone: string) {
@@ -994,4 +1152,168 @@ export async function adminSendWeeklyDigestNowAction(): Promise<{
     provider: res.provider,
     error: res.error,
   };
+}
+
+// ---------- admin coupon & referral management (owner-only) ----------
+
+export interface AdminCouponFormInput {
+  code: string;
+  campaignTag?: string;
+  note?: string;
+  discountType: DiscountType;
+  discountValue: number;
+  maxDiscountInr?: number | null;
+  applicablePlans?: ProPlanId[] | null;
+  minOrderInr?: number;
+  firstTimeOnly?: boolean;
+  allowedEmailDomain?: string;
+  maxRedemptions?: number | null;
+  maxPerUser?: number;
+  startsAtIso?: string | null;
+  expiresAtIso?: string | null;
+  active?: boolean;
+}
+
+function parseIsoSeconds(raw?: string | null): number | null {
+  const s = (raw ?? "").trim();
+  if (!s) return null;
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) throw new Error("Enter a valid date and time.");
+  return Math.floor(ms / 1000);
+}
+
+export async function adminCreateCouponAction(
+  input: AdminCouponFormInput,
+): Promise<CouponRow> {
+  const admin = await requireAdmin();
+  const plans =
+    input.applicablePlans && input.applicablePlans.length > 0
+      ? input.applicablePlans.filter((p): p is ProPlanId => isProPlanId(p))
+      : null;
+  const row = await createCouponAdmin({
+    code: input.code,
+    campaignTag: input.campaignTag,
+    note: input.note,
+    discountType: input.discountType,
+    discountValue: Number(input.discountValue),
+    maxDiscountInr:
+      input.maxDiscountInr != null ? Number(input.maxDiscountInr) : null,
+    applicablePlans: plans,
+    minOrderInr: Number(input.minOrderInr ?? 0),
+    firstTimeOnly: !!input.firstTimeOnly,
+    allowedEmailDomain: input.allowedEmailDomain,
+    maxRedemptions:
+      input.maxRedemptions != null ? Number(input.maxRedemptions) : null,
+    maxPerUser: Number(input.maxPerUser ?? 1),
+    startsAt: parseIsoSeconds(input.startsAtIso),
+    expiresAt: parseIsoSeconds(input.expiresAtIso),
+    active: input.active !== false,
+    createdBy: admin.email,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+  return row;
+}
+
+export async function adminCreateCouponBatchAction(
+  input: Omit<AdminCouponFormInput, "code"> & { prefix: string; count: number },
+): Promise<CouponRow[]> {
+  const admin = await requireAdmin();
+  const plans =
+    input.applicablePlans && input.applicablePlans.length > 0
+      ? input.applicablePlans.filter((p): p is ProPlanId => isProPlanId(p))
+      : null;
+  const rows = await createCouponBatchAdmin({
+    prefix: input.prefix,
+    count: Number(input.count),
+    campaignTag: input.campaignTag,
+    note: input.note,
+    discountType: input.discountType,
+    discountValue: Number(input.discountValue),
+    maxDiscountInr:
+      input.maxDiscountInr != null ? Number(input.maxDiscountInr) : null,
+    applicablePlans: plans,
+    minOrderInr: Number(input.minOrderInr ?? 0),
+    firstTimeOnly: !!input.firstTimeOnly,
+    allowedEmailDomain: input.allowedEmailDomain,
+    maxRedemptions:
+      input.maxRedemptions != null ? Number(input.maxRedemptions) : 1,
+    maxPerUser: Number(input.maxPerUser ?? 1),
+    startsAt: parseIsoSeconds(input.startsAtIso),
+    expiresAt: parseIsoSeconds(input.expiresAtIso),
+    active: input.active !== false,
+    createdBy: admin.email,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+  return rows;
+}
+
+export async function adminToggleCouponAction(
+  couponId: string,
+  active: boolean,
+): Promise<void> {
+  await requireAdmin();
+  await toggleCouponActiveAdmin(couponId, !!active);
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+}
+
+export async function adminUpdateCouponAction(args: {
+  couponId: string;
+  note?: string | null;
+  maxRedemptions?: number | null;
+  maxPerUser?: number;
+  expiresAtIso?: string | null;
+  active?: boolean;
+}): Promise<void> {
+  await requireAdmin();
+  await updateCouponAdmin({
+    couponId: args.couponId,
+    note: args.note,
+    maxRedemptions: args.maxRedemptions,
+    maxPerUser: args.maxPerUser,
+    expiresAt:
+      args.expiresAtIso === undefined
+        ? undefined
+        : parseIsoSeconds(args.expiresAtIso),
+    active: args.active,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+}
+
+export async function adminDeleteCouponAction(couponId: string): Promise<void> {
+  await requireAdmin();
+  await deleteCouponAdmin(couponId);
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+}
+
+export async function adminGetCouponRedemptionsAction(
+  couponId?: string,
+): Promise<CouponRedemptionRow[]> {
+  await requireAdmin();
+  return listCouponRedemptionsAdmin(couponId, 50);
+}
+
+export async function adminUpdateReferralSettingsAction(
+  next: ReferralSettings,
+): Promise<ReferralSettings> {
+  const admin = await requireAdmin();
+  const saved = await updateReferralSettingsAdmin(admin.email, next);
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+  return saved;
+}
+
+export async function adminResolveReferralAction(
+  referralId: string,
+  decision: "approve" | "reject",
+): Promise<{ ok: true; rewardedDays: number }> {
+  await requireAdmin();
+  const res = await resolveReferralAdmin(referralId, decision);
+  revalidatePath("/admin");
+  revalidatePath("/billing");
+  return res;
 }

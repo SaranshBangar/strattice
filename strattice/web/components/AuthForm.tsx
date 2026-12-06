@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { signIn, signUp, sendVerificationEmail } from "@/lib/auth-client";
+import { isValidPromoCodeFormat, normalizePromoCode } from "@/lib/coupons";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
 
@@ -13,14 +14,20 @@ const labelClass = "block text-sm font-medium text-dim";
 export function AuthForm({
   mode,
   googleEnabled = true,
+  initialRef = null,
 }: {
   mode: "sign-in" | "sign-up";
   // Hidden when Google OAuth isn't configured on the server, so we never show a
   // "Continue with Google" button that would error on click.
   googleEnabled?: boolean;
+  initialRef?: string | null;
 }) {
   const router = useRouter();
   const toast = useToast();
+  const normalizedRef =
+    mode === "sign-up" && initialRef ? normalizePromoCode(initialRef) : "";
+  const validRef =
+    normalizedRef && isValidPromoCodeFormat(normalizedRef) ? normalizedRef : "";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -32,6 +39,15 @@ export function AuthForm({
   // fresh sign-up and a sign-in attempt on an unverified account.
   const [pendingVerify, setPendingVerify] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
+
+  useEffect(() => {
+    if (!validRef) return;
+    fetch("/api/referral/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: validRef }),
+    }).catch(() => {});
+  }, [validRef]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -147,6 +163,14 @@ export function AuthForm({
           ? "Start running strategies on your own CoinDCX or Binance account."
           : "Welcome back to Strattice."}
       </p>
+
+      {validRef && (
+        <div className="mt-3 rounded-md border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-dim">
+          Invite applied:{" "}
+          <span className="font-mono font-semibold text-accent">{validRef}</span>
+          . Your referral discount activates when you upgrade to Pro.
+        </div>
+      )}
 
       <form onSubmit={submit} className="mt-5 space-y-4">
         {mode === "sign-up" && (

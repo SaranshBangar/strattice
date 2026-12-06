@@ -6,7 +6,8 @@ import {
   PRO_PLAN_ORDER,
   type ProPlanId,
 } from "@/lib/pricing";
-import { startProCheckoutAction } from "@/app/actions";
+import type { PromoPreviewResult } from "@/lib/coupons";
+import { previewPromoCodeAction, startProCheckoutAction } from "@/app/actions";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
 
@@ -67,26 +68,111 @@ export function ProPlanCards({
   checkoutEnabled,
   isPro,
   pricingEnforced,
+  initialPromoCode = null,
+  initialPromoPreview = null,
 }: {
   checkoutEnabled: boolean;
   isPro: boolean;
   pricingEnforced: boolean;
+  initialPromoCode?: string | null;
+  initialPromoPreview?: PromoPreviewResult | null;
 }) {
   const toast = useToast();
   const router = useRouter();
   const [selected, setSelected] = useState<ProPlanId>("pro_yearly");
   const [phone, setPhone] = useState("");
+  const [promoInput, setPromoInput] = useState(initialPromoCode ?? "");
+  const [appliedPromo, setAppliedPromo] = useState<
+    (PromoPreviewResult & { ok: true }) | null
+  >(
+    initialPromoPreview && initialPromoPreview.ok
+      ? initialPromoPreview
+      : null,
+  );
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [checkingPromo, startPromo] = useTransition();
   const [pending, start] = useTransition();
+
+  const activePromo =
+    appliedPromo && appliedPromo.planId === selected ? appliedPromo : null;
+  const planSpec = PRO_PLANS[selected];
+  const payableInr = activePromo
+    ? activePromo.finalAmountInr
+    : planSpec.priceInr;
+  const isFreeComp = Boolean(activePromo?.isFreeComp);
+
+  function selectPlan(nextId: ProPlanId) {
+    setSelected(nextId);
+    if (!appliedPromo) return;
+    const code = appliedPromo.code;
+    startPromo(async () => {
+      try {
+        const res = await previewPromoCodeAction(nextId, code);
+        if (res.ok) {
+          setAppliedPromo(res);
+          setPromoError(null);
+        } else {
+          setAppliedPromo(null);
+          setPromoError(res.error);
+        }
+      } catch {
+        setAppliedPromo(null);
+      }
+    });
+  }
+
+  function applyPromo() {
+    const clean = promoInput.trim();
+    if (!clean) {
+      setPromoError("Enter a coupon or referral code.");
+      return;
+    }
+    setPromoError(null);
+    startPromo(async () => {
+      try {
+        const res = await previewPromoCodeAction(selected, clean);
+        if (res.ok) {
+          setPromoInput(res.code);
+          setAppliedPromo(res);
+          setPromoError(null);
+        } else {
+          setAppliedPromo(null);
+          setPromoError(res.error);
+        }
+      } catch (e) {
+        setAppliedPromo(null);
+        setPromoError(
+          e instanceof Error ? e.message : "Could not check code right now.",
+        );
+      }
+    });
+  }
+
+  function removePromo() {
+    setPromoInput("");
+    setAppliedPromo(null);
+    setPromoError(null);
+  }
 
   function startCheckout() {
     const cleanPhone = phone.replace(/\D/g, "");
-    if (!/^\d{10}$/.test(cleanPhone)) {
+    if (!isFreeComp && !/^\d{10}$/.test(cleanPhone)) {
       toast("Enter a 10-digit Indian mobile number for Cashfree receipt.", "error");
       return;
     }
     start(async () => {
       try {
-        const res = await startProCheckoutAction(selected, cleanPhone);
+        const res = await startProCheckoutAction(
+          selected,
+          cleanPhone,
+          activePromo?.code,
+        );
+        if (res.kind === "comped") {
+          toast(`Pro activated for ${res.totalDays} days.`, "success");
+          removePromo();
+          router.refresh();
+          return;
+        }
         const cfFactory = await ensureCashfreeSdk();
         const cf = cfFactory({ mode: res.mode });
         let didRedirect = false;
@@ -129,7 +215,7 @@ export function ProPlanCards({
             <button
               key={id}
               type="button"
-              onClick={() => setSelected(id)}
+              onClick={() => selectPlan(id)}
               aria-pressed={active}
               className={[
                 "card flex flex-col justify-between p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
@@ -170,36 +256,136 @@ export function ProPlanCards({
       </div>
 
       {checkoutEnabled ? (
-        <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex-1 space-y-1">
-            <label
-              htmlFor="cf-phone"
-              className="block text-xs font-medium text-dim"
-            >
-              Mobile number (for UPI / Cashfree receipt)
-            </label>
-            <input
-              id="cf-phone"
-              type="tel"
-              inputMode="numeric"
-              maxLength={10}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="9876543210"
-              className="w-full max-w-xs rounded-md border border-line bg-inset px-3 py-1.5 font-mono text-sm text-fg placeholder-faint focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            />
+        <div className="card space-y-4 p-4">
+          <div className="flex flex-col gap-3 border-b border-white/5 pb-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex-1 space-y-1">
+              <label
+                htmlFor="promo-code"
+                className="block text-xs font-medium text-dim"
+              >
+                Coupon or referral code
+              </label>
+              <div className="flex max-w-sm items-center gap-2">
+                <input
+                  id="promo-code"
+                  type="text"
+                  maxLength={32}
+                  value={promoInput}
+                  disabled={checkingPromo || pending}
+                  onChange={(e) => {
+                    setPromoInput(e.target.value.toUpperCase());
+                    if (promoError) setPromoError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      applyPromo();
+                    }
+                  }}
+                  placeholder="Enter code"
+                  className="w-full rounded-md border border-line bg-inset px-3 py-1.5 font-mono text-xs uppercase text-fg placeholder-faint focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                />
+                {activePromo ? (
+                  <button
+                    type="button"
+                    onClick={removePromo}
+                    disabled={checkingPromo || pending}
+                    className="shrink-0 rounded-md bg-white/5 px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-white/10 hover:text-fg"
+                  >
+                    Remove
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={applyPromo}
+                    disabled={checkingPromo || pending || !promoInput.trim()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-white/15 disabled:opacity-50"
+                  >
+                    {checkingPromo && <Spinner className="h-3 w-3" />}
+                    Apply
+                  </button>
+                )}
+              </div>
+              {promoError && (
+                <p className="text-xs text-loss">{promoError}</p>
+              )}
+            </div>
+
+            {activePromo && (
+              <div className="rounded-md border border-gain/25 bg-gain/10 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-semibold text-gain">
+                    {activePromo.code}
+                  </span>
+                  <span className="text-dim">{activePromo.benefitLabel}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted">
+                  {activePromo.discountInr > 0 && (
+                    <>
+                      <span className="line-through">
+                        ₹{activePromo.baseAmountInr.toLocaleString("en-IN")}
+                      </span>
+                      <span className="text-gain">
+                        -₹{activePromo.discountInr.toLocaleString("en-IN")}
+                      </span>
+                    </>
+                  )}
+                  {activePromo.bonusDays > 0 && (
+                    <span className="text-accent">
+                      +{activePromo.bonusDays} bonus Pro days
+                    </span>
+                  )}
+                  <span className="font-semibold text-fg">
+                    Total: ₹{payableInr.toLocaleString("en-IN")}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={startCheckout}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md bg-accent px-5 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            {pending && <Spinner className="h-4 w-4" />}
-            {isPro
-              ? `Extend with ${PRO_PLANS[selected].label} (₹${PRO_PLANS[selected].priceInr.toLocaleString("en-IN")})`
-              : `Upgrade to Pro · ₹${PRO_PLANS[selected].priceInr.toLocaleString("en-IN")}`}
-          </button>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            {!isFreeComp ? (
+              <div className="flex-1 space-y-1">
+                <label
+                  htmlFor="cf-phone"
+                  className="block text-xs font-medium text-dim"
+                >
+                  Mobile number (for UPI / Cashfree receipt)
+                </label>
+                <input
+                  id="cf-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="9876543210"
+                  className="w-full max-w-xs rounded-md border border-line bg-inset px-3 py-1.5 font-mono text-sm text-fg placeholder-faint focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                />
+              </div>
+            ) : (
+              <div className="text-xs text-gain">
+                100% covered by coupon{" "}
+                <span className="font-mono font-semibold">
+                  {activePromo?.code}
+                </span>
+                . No payment needed.
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={pending || checkingPromo}
+              onClick={startCheckout}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md bg-accent px-5 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+            >
+              {pending && <Spinner className="h-4 w-4" />}
+              {isFreeComp
+                ? `Activate ${planSpec.label} free (100% off)`
+                : isPro
+                  ? `Extend with ${planSpec.label} (₹${payableInr.toLocaleString("en-IN")})`
+                  : `Upgrade to Pro · ₹${payableInr.toLocaleString("en-IN")}`}
+            </button>
+          </div>
         </div>
       ) : (
         <div className="rounded-lg border border-accent/25 bg-accent/5 px-4 py-3 text-xs leading-relaxed text-dim">

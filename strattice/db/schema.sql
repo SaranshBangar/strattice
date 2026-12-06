@@ -95,11 +95,19 @@ create unique index if not exists subscriptions_cashfree_sub on subscriptions(ca
 create index if not exists idx_subscriptions_status_end on subscriptions(status, period_end);
 
 create table if not exists subscription_checkouts (
-  cashfree_sub_id text primary key,
-  user_id         text not null references user(id) on delete cascade,
-  tier            text not null,
-  status          text not null default 'pending',
-  created_at      text not null default (datetime('now'))
+  cashfree_sub_id     text primary key,
+  user_id             text not null references user(id) on delete cascade,
+  tier                text not null,
+  status              text not null default 'pending',
+  base_amount_inr     integer,
+  discount_inr        integer,
+  expected_amount_inr integer,
+  bonus_days          integer,
+  coupon_id           text,
+  coupon_code         text,
+  referral_id         text,
+  referral_code       text,
+  created_at          text not null default (datetime('now'))
 );
 create index if not exists idx_subscription_checkouts_user on subscription_checkouts(user_id);
 
@@ -276,3 +284,93 @@ create table if not exists admin_email_logs (
   created_at      text not null default (datetime('now'))
 );
 create index if not exists idx_admin_email_logs_created on admin_email_logs(created_at desc);
+
+-- ───────────── Coupons & Referrals ─────────────
+create table if not exists coupons (
+  id                   text primary key,
+  code                 text unique not null,
+  campaign_tag         text,
+  note                 text,
+  discount_type        text not null,                     -- 'percent' | 'fixed_inr' | 'bonus_days'
+  discount_value       integer not null,
+  max_discount_inr     integer,
+  applicable_plans     text,                              -- JSON array of ProPlanId or NULL for all
+  min_order_inr        integer not null default 0,
+  first_time_only      integer not null default 0,
+  allowed_email_domain text,
+  max_redemptions      integer,                           -- NULL = unlimited
+  current_redemptions  integer not null default 0,
+  reserved_redemptions integer not null default 0,
+  max_per_user         integer not null default 1,
+  starts_at            integer,                           -- unix seconds
+  expires_at           integer,                           -- unix seconds
+  active               integer not null default 1,
+  created_by           text not null,
+  created_at           text not null default (datetime('now')),
+  updated_at           text not null default (datetime('now'))
+);
+create index if not exists idx_coupons_active_expires on coupons(active, expires_at);
+create index if not exists idx_coupons_campaign on coupons(campaign_tag);
+
+create table if not exists coupon_redemptions (
+  id               text primary key,
+  coupon_id        text not null references coupons(id) on delete cascade,
+  coupon_code      text not null,
+  user_id          text not null references user(id) on delete cascade,
+  user_slot        integer not null default 0,
+  order_id         text unique not null,
+  plan_id          text not null,
+  base_amount_inr  integer not null,
+  discount_inr     integer not null default 0,
+  final_amount_inr integer not null,
+  bonus_days       integer not null default 0,
+  status           text not null default 'reserved',      -- 'reserved' | 'redeemed' | 'released'
+  reserved_until   integer,
+  created_at       text not null default (datetime('now')),
+  completed_at     text
+);
+create unique index if not exists idx_redemptions_user_slot
+  on coupon_redemptions(coupon_id, user_id, user_slot)
+  where status in ('reserved', 'redeemed');
+create index if not exists idx_redemptions_coupon on coupon_redemptions(coupon_id, created_at desc);
+create index if not exists idx_redemptions_user on coupon_redemptions(user_id, coupon_id);
+create index if not exists idx_redemptions_reserved_ttl
+  on coupon_redemptions(status, reserved_until);
+
+create table if not exists referral_settings (
+  id                       text primary key default 'singleton',
+  enabled                  integer not null default 1,
+  friend_discount_pct      integer not null default 15,
+  friend_bonus_days        integer not null default 0,
+  referrer_bonus_days      integer not null default 30,
+  min_order_inr            integer not null default 199,
+  max_rewards_per_referrer integer not null default 12,
+  updated_at               text not null default (datetime('now')),
+  updated_by               text
+);
+
+create table if not exists referral_codes (
+  user_id    text primary key references user(id) on delete cascade,
+  code       text unique not null,
+  active     integer not null default 1,
+  created_at text not null default (datetime('now'))
+);
+
+create table if not exists referrals (
+  id                    text primary key,
+  referrer_user_id      text not null references user(id) on delete cascade,
+  referred_user_id      text unique not null references user(id) on delete cascade,
+  referral_code         text not null,
+  status                text not null default 'pending',  -- 'pending' | 'rewarded' | 'rejected'
+  qualifying_order_id   text unique,
+  referred_discount_inr integer not null default 0,
+  friend_bonus_days     integer not null default 0,
+  referrer_bonus_days   integer not null default 0,
+  signup_ip_hash        text,
+  flagged               integer not null default 0,
+  flag_reason           text,
+  created_at            text not null default (datetime('now')),
+  rewarded_at           text
+);
+create index if not exists idx_referrals_referrer on referrals(referrer_user_id, status);
+create index if not exists idx_referrals_created on referrals(created_at desc);
