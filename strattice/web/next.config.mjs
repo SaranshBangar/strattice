@@ -11,9 +11,9 @@ const CSP = [
   "base-uri 'self'",
   "object-src 'none'",
   "frame-ancestors 'none'",
-  "form-action 'self' https://accounts.google.com",
-  "frame-src 'self' https://accounts.google.com https://sdk.cashfree.com",
-  "img-src 'self' data: blob:",
+  "form-action 'self' https://accounts.google.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
+  "frame-src 'self' https://accounts.google.com https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
+  "img-src 'self' data: blob: https://sdk.cashfree.com https://payments.cashfree.com",
   "font-src 'self' data:",
   "style-src 'self' 'unsafe-inline'",
   // Dev-only 'unsafe-eval': next dev serves webpack eval-sourcemap bundles, so a strict
@@ -24,7 +24,7 @@ const CSP = [
     : "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com https://va.vercel-scripts.com",
   // stream.binance.com / data-stream.binance.vision use port 9443 - a source without a
   // port implies the scheme default (443) and would block the live-price WebSocket.
-  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 wss://data-stream.binance.vision:9443 https://open.er-api.com https://api.cashfree.com https://sandbox.cashfree.com https://va.vercel-scripts.com https://vitals.vercel-insights.com",
+  "connect-src 'self' https://data-api.binance.vision wss://stream.binance.com:9443 wss://data-stream.binance.vision:9443 https://open.er-api.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com https://sdk.cashfree.com https://va.vercel-scripts.com https://vitals.vercel-insights.com",
 ].join("; ");
 
 /** @type {import('next').NextConfig} */
