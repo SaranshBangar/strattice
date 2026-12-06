@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { isValidPromoCodeFormat, normalizePromoCode } from "@/lib/coupons";
+import { clientIp } from "@/lib/rate-limit";
+import { rateLimitStore } from "@/lib/rate-limit-store";
 
 function allowedOrigins(): Set<string> {
   const set = new Set<string>([
@@ -21,6 +23,16 @@ function allowedOrigins(): Set<string> {
 }
 
 export async function POST(req: Request) {
+  const rl = await rateLimitStore.consume(`ref:${clientIp(req)}`, {
+    window: 60,
+    max: 30,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { ok: false, error: "rate limited" },
+      { status: 429, headers: rl.retryAfter ? { "Retry-After": String(rl.retryAfter) } : {} },
+    );
+  }
   const originHeader = req.headers.get("origin");
   const refererHeader = req.headers.get("referer");
   const allowed = allowedOrigins();

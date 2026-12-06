@@ -166,7 +166,7 @@ async function loadUsdRates(): Promise<Record<string, number> | null> {
     // ignore cache read errors
   }
   try {
-    const r = await fetch("https://open.er-api.com/v6/latest/USD");
+    const r = await fetch("/api/fx");
     if (!r.ok) return null;
     const j = await r.json();
     const rates = j?.rates as Record<string, number> | undefined;

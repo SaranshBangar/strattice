@@ -26,6 +26,7 @@ import {
   updateCouponAdmin,
   updateReferralSettingsAdmin,
 } from "@/lib/coupon-queries";
+import { clearOpsErrors } from "@/lib/ops";
 import {
   createPrepaidOrder,
   createSubscription,
@@ -83,11 +84,17 @@ import {
   marketFor,
   type Exchange,
 } from "@/lib/exchanges";
-import { rateLimit } from "@/lib/rate-limit";
 
 export async function saveCredentialsAction(formData: FormData) {
   const user = await getUser();
   if (!user) throw new Error("unauthorized");
+  const credLim = await rateLimitStore.consume(`creds:${user.id}`, {
+    window: 600,
+    max: 15,
+  });
+  if (!credLim.allowed) {
+    throw new Error("Too many credential updates. Wait a few minutes before retrying.");
+  }
   const apiKey = String(formData.get("apiKey") || "").trim();
   const secret = String(formData.get("secret") || "").trim();
   const label = String(formData.get("label") || "default")
@@ -449,7 +456,11 @@ export async function saveTelegramNotificationsAction(
   chatId: string,
 ): Promise<{ ok: true; test: "sent" | "failed" | "unconfigured" }> {
   const userId = await requireUserId();
-  if (!rateLimit(`tg:${userId}`, 5, 3600_000)) {
+  const tgLim = await rateLimitStore.consume(`tg:${userId}`, {
+    window: 3600,
+    max: 5,
+  });
+  if (!tgLim.allowed) {
     throw new Error("Too many Telegram test requests. Wait a little before retrying.");
   }
   const id = typeof chatId === "string" ? chatId.trim() : "";
@@ -1021,7 +1032,11 @@ export async function adminSendTestEmailAction(draft?: unknown): Promise<{
   error?: string;
 }> {
   const admin = await requireAdmin();
-  if (!rateLimit(`admin-email-test:${admin.id}`, 10, 600_000)) {
+  const testLim = await rateLimitStore.consume(`admin-email-test:${admin.id}`, {
+    window: 600,
+    max: 10,
+  });
+  if (!testLim.allowed) {
     throw new Error("Too many test emails. Wait a few minutes before retrying.");
   }
   const content =
@@ -1052,7 +1067,11 @@ export async function adminSendMassEmailAction(
   errors: string[];
 }> {
   const admin = await requireAdmin();
-  if (!rateLimit(`admin-mass-email:${admin.id}`, 5, 600_000)) {
+  const massLim = await rateLimitStore.consume(`admin-mass-email:${admin.id}`, {
+    window: 600,
+    max: 5,
+  });
+  if (!massLim.allowed) {
     throw new Error(
       "Too many broadcast sends in 10 minutes. Wait a few minutes before sending another.",
     );
@@ -1127,7 +1146,11 @@ export async function adminSendDirectEmailAction(
   error?: string;
 }> {
   const admin = await requireAdmin();
-  if (!rateLimit(`admin-direct-email:${admin.id}`, 20, 600_000)) {
+  const dirLim = await rateLimitStore.consume(`admin-direct-email:${admin.id}`, {
+    window: 600,
+    max: 20,
+  });
+  if (!dirLim.allowed) {
     throw new Error("Too many direct emails sent recently. Please pause briefly.");
   }
   if (
@@ -1357,4 +1380,10 @@ export async function adminResolveReferralAction(
   revalidatePath("/admin");
   revalidatePath("/billing");
   return res;
+}
+
+export async function clearOpsErrorsAction(): Promise<void> {
+  await requireAdmin();
+  await clearOpsErrors();
+  revalidatePath("/admin");
 }

@@ -720,6 +720,10 @@ def _reconcile(conn) -> None:
     if SUPERVISOR_MODE == "inproc":
         pre_projected = {}
         shared_candles = _prefetch_shared_candles(ready_specs)
+        try:
+            store.publish_market_candles(conn, shared_candles)
+        except Exception as ce:
+            print(f"[supervisor] candle cache publish failed: {scrub(str(ce))}", file=sys.stderr)
         signal_memo: tuple[dict, threading.Lock] = ({}, threading.Lock())
         pool = _get_pool()
         futs = [
@@ -731,8 +735,10 @@ def _reconcile(conn) -> None:
             if projected is not None:
                 pre_projected[uid_res] = projected
             if err is not None:
-                print(f"[supervisor] inproc engine error for {uid_res[:8]}: {scrub(str(err))}",
+                msg_err = scrub(str(err))
+                print(f"[supervisor] inproc engine error for {uid_res[:8]}: {msg_err}",
                       file=sys.stderr)
+                store.report_ops_error(conn, "worker-engine", msg_err, {"user8": uid_res[:8]})
         with _engines_lock:
             gone_uids = [uid for uid in _engines if uid not in desired]
             gone_entries = [_engines.pop(uid) for uid in gone_uids]
@@ -918,7 +924,9 @@ def main() -> None:
                 _tick(conn)
                 _last_loop_ok = time.monotonic()
             except Exception as e:
-                print(f"[supervisor] reconcile error: {scrub(str(e))}", file=sys.stderr)
+                err_s = scrub(str(e))
+                print(f"[supervisor] reconcile error: {err_s}", file=sys.stderr)
+                store.report_ops_error(conn, "supervisor", err_s)
                 if _holding_lease and time.monotonic() >= lease_expires_at - 15.0:
                     print("[supervisor] lease expiring during D1 outage - stopping engines to prevent split-brain",
                           file=sys.stderr)

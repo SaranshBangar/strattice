@@ -39,6 +39,9 @@ jobs:
 
       - run: pip install -r requirements.txt cryptography numpy
 
+      - name: Compile check
+        run: python -m py_compile bot/*.py strattice/worker/*.py
+
       - name: Bot suites
         run: |
           python -m bot.backtest --selftest
@@ -54,7 +57,9 @@ jobs:
           python config_gen.py
           python entitlements.py
 
-      - name: Worker -> engine boot (both exchanges)
+      - name: Worker -> engine boot & scale checks
         run: |
           python strattice/worker/selfcheck.py
           python strattice/worker/test_hardening.py
+          python strattice/worker/test_engine_hardening.py
+          python strattice/worker/test_scale.py
