@@ -304,22 +304,26 @@ def _unrealized_pnl(pos: list[dict], exchange: str = "coindcx") -> float:
     return total
 
 
+_live_clients_lock = threading.Lock()
+
+
 def _live_client_for(u: dict, cred_fp: str):
     ex = u.get("exchange") or "coindcx"
     ckey = (u["user_id"], ex, cred_fp)
-    c = _live_clients.get(ckey)
-    if c is None:
-        # Prune stale clients for same user if keys or exchange changed
-        for old_k in [k for k in _live_clients if k[0] == u["user_id"]]:
-            old = _live_clients.pop(old_k, None)
-            http = getattr(old, "_http", None)
-            if http is not None:
-                try:
-                    http.close()
-                except Exception:
-                    pass
-        c = _live_clients[ckey] = make_client(ex, key=u["api_key"], secret=u["secret"])
-    return c
+    with _live_clients_lock:
+        c = _live_clients.get(ckey)
+        if c is None:
+            # Prune stale clients for same user if keys or exchange changed
+            for old_k in [k for k in _live_clients if k[0] == u["user_id"]]:
+                old = _live_clients.pop(old_k, None)
+                http = getattr(old, "_http", None)
+                if http is not None:
+                    try:
+                        http.close()
+                    except Exception:
+                        pass
+            c = _live_clients[ckey] = make_client(ex, key=u["api_key"], secret=u["secret"])
+        return c
 
 
 def _live_book(u: dict, quote: str, car: float, cred_fp: str) -> tuple[float | None, str | None]:
@@ -342,7 +346,8 @@ def _live_book(u: dict, quote: str, car: float, cred_fp: str) -> tuple[float | N
 def _project(db: Path, u: dict, quote: str,
              cred_fp: str) -> tuple[list[dict], list[dict], dict, dict[str, float] | None, str | None]:
     """Read a user's engine SQLite (read-only) into (trades, positions, equity, meta, cred_error)."""
-    live = bool(u.get("live"))
+    live = _effective_live(u)
+    mode_dry = 0 if live else 1
     if not db.exists():
         book, cred_error = _live_book(u, quote, 0.0, cred_fp) if live else (None, None)
         eq = book if book is not None else _starting_equity(u.get("exchange"))
@@ -353,7 +358,9 @@ def _project(db: Path, u: dict, quote: str,
     try:
         orders = con.execute(
             """select client_order_id,strategy,market,side,qty,price,notional,status,
-                      dry_run,realized_pnl,tds,ts from orders order by ts desc limit 200"""
+                      dry_run,realized_pnl,tds,ts from orders
+               where dry_run=? order by ts desc limit 200""",
+            (mode_dry,),
         ).fetchall()
         trades = [{
             "coid": o["client_order_id"], "strategy": o["strategy"], "market": o["market"],
@@ -365,17 +372,27 @@ def _project(db: Path, u: dict, quote: str,
             "select strategy,market,qty,avg_price,peak_price,entry_ts from positions where qty != 0"
         ).fetchall()]
         meta = {r["key"]: float(r["value"]) for r in con.execute("select key, value from meta")}
-        total_realized = con.execute(
-            "select coalesce(sum(realized_pnl),0) v from orders where status in ('placed','dry_run')"
-        ).fetchone()["v"]
+        agg = con.execute(
+            "select coalesce(sum(realized_pnl),0) pnl, coalesce(sum(tds),0) tds "
+            "from orders where status in ('placed','dry_run') and dry_run=?",
+            (mode_dry,),
+        ).fetchone()
+        total_realized = agg["pnl"]
+        total_tds = agg["tds"]
         car = con.execute(
             "select coalesce(sum(abs(qty)*avg_price),0) v from positions").fetchone()["v"]
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         today = con.execute(
             """select count(*) n, coalesce(sum(realized_pnl),0) p from orders
-               where status in ('placed','dry_run') and substr(ts,1,10)=?""", (day,)).fetchone()
+               where status in ('placed','dry_run') and dry_run=? and substr(ts,1,10)=?""",
+            (mode_dry, day),
+        ).fetchone()
         book, cred_error = _live_book(u, quote, car, cred_fp) if live else (None, None)
-        raw_equity = book if book is not None else (_starting_equity(u.get("exchange")) + total_realized)
+        raw_equity = (
+            book
+            if book is not None
+            else (_starting_equity(u.get("exchange")) + total_realized - total_tds)
+        )
         book_equity = raw_equity - car
         equity = {"equity": book_equity, "free": book_equity,
                   "unrealized_pnl": _unrealized_pnl(pos, u.get("exchange") or "coindcx"),
@@ -396,9 +413,10 @@ def _project(db: Path, u: dict, quote: str,
 
 def _publish_one(uid: str, db: Path, u: dict, quote: str, cred_fp: str) -> tuple[str, Exception | None]:
     try:
+        live = _effective_live(u)
         db_client = _thread_db()
         trades, positions, equity, meta, cred_error = _project(db, u, quote, cred_fp)
-        store.publish(db_client, uid, trades, positions, equity, meta=meta)
+        store.publish(db_client, uid, trades, positions, equity, meta=meta, live=live)
         entry = _procs.get(uid)
         rc = entry["proc"].poll() if entry else None
         if entry and rc is not None and entry.get("held"):
@@ -463,22 +481,23 @@ def _reconcile(conn) -> None:
             exchange=u.get("exchange"),
             allow_shorting=bool(u.get("allow_shorting", True)),
         )
-        cfg_path, db, log = d / "config.yaml", d / "bot.db", d / "bot.log"
+        effective_live = _effective_live(u)
+        db_name = "bot_live.db" if effective_live else "bot_dry.db"
+        cfg_path, db, log = d / "config.yaml", d / db_name, d / "bot.log"
         dumped = yaml.safe_dump(cfg, sort_keys=False)
         config_gen.write_config(cfg_path, cfg, dumped)
-        effective_live = _effective_live(u)
         cred_fp = hashlib.sha256(f"{u['api_key']}:{u['secret']}".encode()).hexdigest()
         h = hashlib.sha256((dumped + str(effective_live) + cred_fp).encode()).hexdigest()
 
-        # Ephemeral-disk durability: restore bot.db from D1 BEFORE spawning engine.
+        # Ephemeral-disk durability: restore mode-specific bot DB from D1 BEFORE spawning engine.
         if not db.exists():
             try:
-                store.hydrate_user_db(conn, uid, db)
+                store.hydrate_user_db(conn, uid, db, live=effective_live)
             except Exception as e:
                 print(f"[supervisor] hydration failed for {uid[:8]}: {scrub(str(e))}", file=sys.stderr)
                 continue
         else:
-            store.mark_user_ready(uid)
+            store.mark_user_ready(uid, live=effective_live)
 
         cur = _procs.get(uid)
         alive = bool(cur) and cur["proc"].poll() is None
@@ -519,8 +538,9 @@ def _reconcile(conn) -> None:
             _stop(_procs.pop(uid)["proc"])
             _crash_reset(uid)
             store.reset_user_cache(uid)
-            for k in [k for k in _live_clients if k[0] == uid]:
-                _live_clients.pop(k, None)
+            with _live_clients_lock:
+                for k in [k for k in _live_clients if k[0] == uid]:
+                    _live_clients.pop(k, None)
             print(f"[supervisor] stopped engine for {uid} (deactivated)")
 
     # Purge local ephemeral state if any user directory belongs to a deleted user.
@@ -624,24 +644,32 @@ def main() -> None:
     print(f"[supervisor] up (owner={_OWNER_ID}). polling every {POLL}s. users dir: {USERS_DIR}")
     _check_binance_geo()
 
+    lease_expires_at = 0.0
+    lease_ttl = max(120, POLL * 3)
     try:
         while not _shutdown.is_set():
-            _last_loop_ok = time.monotonic()
             try:
-                if not store.acquire_lease(conn, _OWNER_ID, ttl_s=max(120, POLL * 3)):
+                if not store.acquire_lease(conn, _OWNER_ID, ttl_s=lease_ttl):
                     if _holding_lease:
                         print("[supervisor] lost leader lease - stopping engines", file=sys.stderr)
                         _stop_all()
                         _holding_lease = False
                     else:
                         print("[supervisor] standby: waiting for leader lease during rollout")
+                    _last_loop_ok = time.monotonic()
                     _shutdown.wait(3.0)
                     continue
                 _holding_lease = True
+                lease_expires_at = time.monotonic() + lease_ttl
                 _tick(conn)
+                _last_loop_ok = time.monotonic()
             except Exception as e:
                 print(f"[supervisor] reconcile error: {scrub(str(e))}", file=sys.stderr)
-            _last_loop_ok = time.monotonic()
+                if _holding_lease and time.monotonic() >= lease_expires_at - 15.0:
+                    print("[supervisor] lease expiring during D1 outage - stopping engines to prevent split-brain",
+                          file=sys.stderr)
+                    _stop_all()
+                    _holding_lease = False
             _shutdown.wait(POLL)
     finally:
         print("[supervisor] shutting down gracefully...")

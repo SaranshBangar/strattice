@@ -79,7 +79,11 @@ def equity(client: Client | None = None) -> float:
     if config.LIVE:
         c = _live_client(client)
         return c.free_balance(quote_currency()) + audit.today_stats()["capital_at_risk"]
-    return float(_cfg().get("starting_equity", 1000.0)) + audit.total_realized()
+    return (
+        float(_cfg().get("starting_equity", 1000.0))
+        + audit.total_realized(dry_run=True)
+        - audit.total_tds(dry_run=True)
+    )
 
 
 def free_balance(client: Client | None = None) -> float:
@@ -177,7 +181,7 @@ def target_qty(market: str, price: float, client: Client | None = None,
     target_notional = min(frac * equity(c) * derisk_mult(c) * size_mult, headroom)
     if target_notional <= 0:
         return 0.0
-    qty = _floor_qty(c, market, target_notional / price)
+    qty = c.round_qty(market, target_notional / price)
     notional = qty * price
     if notional <= 0:
         return 0.0

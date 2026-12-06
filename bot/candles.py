@@ -78,16 +78,13 @@ def normalize(bars: list[dict]) -> tuple[list[dict], list[str]]:
 
 
 def validate(bars: list[dict], interval_ms: int, now_ms: int | None = None, *,
-             max_gap_bars: int = 1, max_stale_bars: float = 3.0) -> Report:
+             max_gap_bars: int = 1, max_stale_bars: float = 3.0,
+             gap_lookback_bars: int = 120) -> Report:
     """Full integrity check for a candle series about to feed decide().
 
-    interval_ms: expected bar spacing. max_gap_bars: how many MISSING bars between two
-    consecutive bars are tolerated (thin markets can skip a truly empty bar; more than
-    that means the feed lost history and every lookback indicator is silently wrong).
-    max_stale_bars: how many intervals the newest bar may lag `now` before the feed is
-    declared stale (bar timestamps are open-times: the in-progress bar's open is at most
-    1 interval old, so 3 intervals of slack only fires when the feed has genuinely
-    stopped updating)."""
+    Enforces max_gap_bars strictly within the trailing `gap_lookback_bars` window so an
+    old exchange outage (>4 months ago) notes cleanly without freezing exits for a year.
+    """
     if not bars:
         return Report(False, problems=["empty candle feed"])
 
@@ -99,6 +96,7 @@ def validate(bars: list[dict], interval_ms: int, now_ms: int | None = None, *,
 
     clean, notes = normalize(bars)
     problems: list[str] = []
+    gap_floor = max(1, len(clean) - max(1, gap_lookback_bars))
 
     # spacing / gaps on the normalized series
     for i in range(1, len(clean)):
@@ -112,9 +110,11 @@ def validate(bars: list[dict], interval_ms: int, now_ms: int | None = None, *,
             break
         missing = round(ratio) - 1
         if missing > max_gap_bars:
-            problems.append(
-                f"gap of {missing} missing bar(s) before ts {int(clean[i]['time'])}")
-            break
+            if i >= gap_floor:
+                problems.append(
+                    f"gap of {missing} missing bar(s) before ts {int(clean[i]['time'])}")
+                break
+            notes.append(f"historical gap of {missing} bar(s) before ts {int(clean[i]['time'])}")
 
     # staleness of the newest bar vs the wall clock
     if now_ms is not None:

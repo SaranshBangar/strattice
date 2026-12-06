@@ -171,7 +171,7 @@ class Executor:
             fill_price, fill_qty = price, qty
             o = (response.get("orders") or [response])[0] or {}
             explicit_filled = False
-            for k in ("filled_quantity", "executed_quantity", "total_quantity"):
+            for k in ("filled_quantity", "executed_quantity"):
                 try:
                     v = float(o.get(k) or 0.0)
                 except (TypeError, ValueError):
@@ -195,7 +195,7 @@ class Executor:
                 log.warning("ORDER UNCONFIRMED (%s) %s %s %s: queued for reconciliation",
                             raw_status, strategy, market, side)
                 return {"status": "error", "reason": f"unconfirmed:{raw_status}", "client_order_id": coid}
-            for k in ("avg_price", "average_price", "price_per_unit"):
+            for k in ("avg_price", "average_price"):
                 try:
                     v = float(o.get(k) or 0.0)
                 except (TypeError, ValueError):
@@ -214,6 +214,18 @@ class Executor:
 
         # simulate/record fill and update position
         new_qty, new_avg, realized = _apply_fill(old_qty, old_avg, side, fill_qty, fill_price)
+        if side == "sell" and old_qty > 0 and new_qty > 0:
+            rem_rounded = self.client.round_qty(market, new_qty)
+            if (
+                rem_rounded <= 0
+                or (min_q and rem_rounded < min_q)
+                or (min_n and rem_rounded * fill_price < min_n)
+            ):
+                log.info(
+                    "writing off unsellable SELL dust qty=%.8f on %s %s",
+                    new_qty, strategy, market,
+                )
+                new_qty, new_avg = 0.0, 0.0
         tds_paid = costs.tds(side, fill_notional)  # cash drag, tracked separately from P&L
         self._record({
             "client_order_id": coid, "strategy": strategy, "market": market,

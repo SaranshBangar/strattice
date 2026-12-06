@@ -315,6 +315,24 @@ export async function removeStrategyAction(id: string) {
   if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
     throw new Error("Invalid strategy id.");
   }
+  const [strategies, positions] = await Promise.all([
+    q.listStrategies(userId),
+    q.openPositions(userId),
+  ]);
+  const target = strategies.find((s) => s.id === id);
+  if (target) {
+    const blockingPos = positions.some(
+      (p: any) =>
+        p.market === target.market &&
+        (p.strategy === target.template ||
+          String(p.strategy || "").startsWith(`${target.template}_`)),
+    );
+    if (blockingPos) {
+      throw new Error(
+        "This strategy currently holds an open position. Disable it instead so its stop-loss stays managed until it closes.",
+      );
+    }
+  }
   await q.removeStrategy(userId, id);
   revalidatePath("/strategies");
 }

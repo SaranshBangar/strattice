@@ -9,6 +9,7 @@ import logging
 import logging.handlers
 import math
 import os
+import re
 import signal
 import sys
 import threading
@@ -62,6 +63,7 @@ class Engine:
         self.executor = Executor(cfg, self.client, self.risk)
         self._shutdown = threading.Event()
         self.strategies = self._build_strategies(cfg)
+        self._migrate_legacy_positions(cfg)
         self._bad_feed_alerted: dict[str, float] = {}  # market -> monotonic ts of last alert
         self._last_drift_check = 0.0                   # monotonic ts of last balance reconcile
         # Intraday crash brake (config engine.crash_brake, DEFAULT OFF): also check the
@@ -167,6 +169,45 @@ class Engine:
         strat.sleeve_frac = sleeves.get(strat.name, 0.0)  # fraction of equity this strategy may deploy
         strat.entries_enabled = entries_enabled           # disabled-but-open -> exits only, no new BUYs
         return strat
+
+    def _migrate_legacy_positions(self, cfg: dict) -> None:
+        """One-time migration of index-named open positions (e.g. tsmom_0) to UUID names."""
+        configured_names = {s["name"] for s in cfg.get("strategies", [])}
+        legacy_pat = re.compile(r"^([a-z0-9_]+)_(\d+)$")
+        candidates = cfg.get("strategies", [])
+        for row in audit.open_positions():
+            old_name = row["strategy"]
+            if old_name in configured_names:
+                continue
+            m = legacy_pat.match(old_name)
+            if not m:
+                continue
+            old_tpl = m.group(1)
+            market = row["market"]
+            match = next(
+                (
+                    s for s in candidates
+                    if s.get("module") == old_tpl
+                    and s.get("market") == market
+                    and audit.get_position(s["name"], market)[0] == 0
+                ),
+                None,
+            )
+            if not match:
+                continue
+            new_name = match["name"]
+            audit.set_position(
+                new_name,
+                market,
+                float(row["qty"]),
+                float(row["avg_price"]),
+                float(row["peak_price"]),
+                int(row["entry_ts"]),
+            )
+            audit.set_position(old_name, market, 0.0, 0.0, 0.0, 0)
+            log.info("migrated legacy position %s (%s) -> %s", old_name, market, new_name)
+            # Rebuild strategies so newly attached exit-only rows activate immediately.
+            self.strategies = self._build_strategies(cfg)
 
     def _build_strategies(self, cfg: dict) -> list:
         """Active set = every enabled strategy, PLUS any disabled strategy that still holds an

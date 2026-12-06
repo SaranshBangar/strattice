@@ -331,6 +331,26 @@ class BinanceClient:
                 return None
             raise
         base = (self.markets().get(market) or {}).get("target_currency_short_name")
+        if (
+            str(resp.get("side") or "").upper() == "BUY"
+            and float(resp.get("executedQty", 0) or 0) > 0
+            and not resp.get("fills")
+        ):
+            try:
+                trades = self._signed("GET", "/api/v3/myTrades", {
+                    "symbol": symbol_of(market),
+                    "orderId": resp.get("orderId"),
+                })
+                if isinstance(trades, list) and trades:
+                    resp = {**resp, "fills": trades}
+            except Exception as e:
+                log.warning("binance order_status myTrades fallback (%s): %s", client_order_id, e)
+                if base:
+                    executed = float(resp.get("executedQty", 0) or 0)
+                    resp = {
+                        **resp,
+                        "fills": [{"commission": executed * 0.001, "commissionAsset": base}],
+                    }
         return self._normalize_order(resp, base)
 
     def cancel_all(self, market: str | None = None) -> dict:
