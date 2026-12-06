@@ -12,11 +12,20 @@
       "enabled": true
     }
   },
+  "triggers": {
+    "crons": ["*/5 * * * *", "0 2 * * *"]
+  },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "strattice",
       "database_id": "3adc6be1-ac43-4461-9ec8-269e58296741"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BACKUPS",
+      "bucket_name": "strattice-backups"
     }
   ]
 }

@@ -17,6 +17,8 @@ import { SupervisorControls } from "@/components/SupervisorControls";
 import { AdminTabs } from "@/components/AdminTabs";
 import { AdminEmailService } from "@/components/AdminEmailService";
 import { AdminCouponService } from "@/components/AdminCouponService";
+import { AdminOpsService } from "@/components/AdminOpsService";
+import { getOpsOverview } from "@/lib/ops";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +41,7 @@ export default async function AdminPage({
     : 1;
   const serverNow = Date.now();
 
-  const [stats, list, supervisor, emailOverview, emailLogs, couponDashboard] =
+  const [stats, list, supervisor, emailOverview, emailLogs, couponDashboard, opsOverview] =
     await Promise.all([
       q.adminStats(),
       q.listUsersAdmin(search, page, 20),
@@ -47,6 +49,7 @@ export default async function AdminPage({
       getRedactedEmailOverview(),
       q.listAdminEmailLogs(15),
       getCouponAdminDashboard(),
+      getOpsOverview(),
     ]);
 
   const mrr = Object.entries(stats.byTier).reduce(
@@ -231,6 +234,7 @@ export default async function AdminPage({
       <AdminTabs
         emailConfigured={emailOverview.configured}
         activeCouponsCount={couponDashboard.kpis.activeCoupons}
+        opsErrorsCount={opsOverview.errors.length}
         overviewContent={overviewContent}
         couponsContent={
           <AdminCouponService
@@ -244,6 +248,9 @@ export default async function AdminPage({
             initialOverview={emailOverview}
             initialLogs={emailLogs}
           />
+        }
+        opsContent={
+          <AdminOpsService overview={opsOverview} serverNow={serverNow} />
         }
       />
     </div>

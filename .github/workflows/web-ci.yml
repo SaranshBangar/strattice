@@ -5,12 +5,16 @@ on:
     paths:
       - "strattice/web/**"
       - "strattice/worker/**"
+      - "strattice/db/**"
+      - "strattice/d1-gateway/**"
       - ".github/workflows/web-ci.yml"
   push:
     branches: [main]
     paths:
       - "strattice/web/**"
       - "strattice/worker/**"
+      - "strattice/db/**"
+      - "strattice/d1-gateway/**"
       - ".github/workflows/web-ci.yml"
 
 jobs:

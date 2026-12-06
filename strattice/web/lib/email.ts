@@ -13,6 +13,7 @@ import tls from "node:tls";
 import { lookup } from "node:dns/promises";
 import { randomUUID } from "node:crypto";
 import { decrypt } from "./crypto";
+import { reportOpsError } from "./ops";
 import { getEmailSettingsRow } from "./queries";
 import {
   BRAND,
@@ -567,23 +568,75 @@ async function sendWebhookOne(
   }
 }
 
-async function deliverBatchWithConfig(
+export function getFallbackEmailConfigs(
+  primary: ResolvedEmailConfig,
+): ResolvedEmailConfig[] {
+  const candidates: ResolvedEmailConfig[] = [];
+  const hasSmtp = Boolean(
+    primary.host &&
+      primary.username &&
+      primary.mailCredential &&
+      (primary.fromAddress || primary.username),
+  );
+  const hasResend = Boolean(
+    primary.apiCredential && (primary.fromAddress || primary.username),
+  );
+  const hasWebhook = Boolean(primary.hookEndpoint);
+
+  if (primary.provider !== "smtp" && hasSmtp) {
+    candidates.push({
+      ...primary,
+      provider: "smtp",
+      configured: true,
+      fromAddress: primary.fromAddress || primary.username,
+    });
+  }
+  if (primary.provider !== "resend" && hasResend) {
+    candidates.push({
+      ...primary,
+      provider: "resend",
+      configured: true,
+      fromAddress: primary.fromAddress || primary.username,
+    });
+  }
+  if (primary.provider !== "webhook" && hasWebhook) {
+    candidates.push({
+      ...primary,
+      provider: "webhook",
+      configured: true,
+    });
+  }
+  return candidates;
+}
+
+async function deliverSingleTransport(
   messages: OutgoingMail[],
   cfg: ResolvedEmailConfig,
-): Promise<{ delivered: number; failed: number; errors: string[] }> {
+): Promise<{
+  delivered: number;
+  failedMessages: OutgoingMail[];
+  errors: string[];
+}> {
   if (!cfg.configured) {
     return {
       delivered: 0,
-      failed: messages.length,
+      failedMessages: messages,
       errors: ["Email delivery is not configured yet."],
     };
   }
   if (cfg.provider === "smtp") {
-    return smtpSendBatch(messages, cfg);
+    const r = await smtpSendBatch(messages, cfg);
+    const failedMessages =
+      r.failed === 0
+        ? []
+        : r.failed === messages.length
+          ? messages
+          : messages.slice(r.delivered);
+    return { delivered: r.delivered, failedMessages, errors: r.errors };
   }
 
   let delivered = 0;
-  let failed = 0;
+  const failedMessages: OutgoingMail[] = [];
   const errors: string[] = [];
   const fn =
     cfg.provider === "resend" ? sendResendOrBrevoOne : sendWebhookOne;
@@ -598,7 +651,7 @@ async function deliverBatchWithConfig(
       if (r.status === "fulfilled") {
         delivered++;
       } else {
-        failed++;
+        failedMessages.push(chunk[j]);
         if (errors.length < 5) {
           const msgText =
             r.reason instanceof Error ? r.reason.message : String(r.reason);
@@ -607,7 +660,47 @@ async function deliverBatchWithConfig(
       }
     }
   }
-  return { delivered, failed, errors };
+  return { delivered, failedMessages, errors };
+}
+
+async function deliverBatchWithConfig(
+  messages: OutgoingMail[],
+  cfg: ResolvedEmailConfig,
+): Promise<{ delivered: number; failed: number; errors: string[] }> {
+  if (!cfg.configured) {
+    return {
+      delivered: 0,
+      failed: messages.length,
+      errors: ["Email delivery is not configured yet."],
+    };
+  }
+
+  let totalDelivered = 0;
+  let remaining = messages;
+  const allErrors: string[] = [];
+
+  for (const transport of [cfg, ...getFallbackEmailConfigs(cfg)]) {
+    if (!remaining.length) break;
+    const step = await deliverSingleTransport(remaining, transport);
+    totalDelivered += step.delivered;
+    remaining = step.failedMessages;
+    for (const err of step.errors) {
+      if (allErrors.length < 5) allErrors.push(`[${transport.provider}] ${err}`);
+    }
+  }
+
+  if (remaining.length > 0 && allErrors.length) {
+    void reportOpsError("email", allErrors[0], {
+      provider: cfg.provider,
+      failed: remaining.length,
+    });
+  }
+
+  return {
+    delivered: totalDelivered,
+    failed: remaining.length,
+    errors: allErrors,
+  };
 }
 
 /** Fire-and-forget wrapper: an email failure never breaks the caller's flow. */

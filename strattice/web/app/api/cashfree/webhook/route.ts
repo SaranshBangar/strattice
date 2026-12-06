@@ -9,6 +9,7 @@ import {
   settlePromoOnWebhookPayment,
 } from "@/lib/coupon-queries";
 import { sendBillingEmail } from "@/lib/email";
+import { reportOpsError } from "@/lib/ops";
 
 export const runtime = "nodejs"; // needs node crypto + raw body
 export const dynamic = "force-dynamic";
@@ -59,6 +60,9 @@ export async function POST(req: Request) {
   const sig = req.headers.get("x-webhook-signature") ?? "";
   const ts = req.headers.get("x-webhook-timestamp") ?? "";
   if (!verifyWebhook(raw, sig, ts)) {
+    void reportOpsError("cashfree-webhook", "Rejected webhook: invalid signature", {
+      hasSig: Boolean(sig),
+    }, "warn");
     return NextResponse.json({ error: "bad signature" }, { status: 401 });
   }
 
@@ -223,6 +227,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     } catch (err) {
       await q.releaseBillingEventClaim(eventId).catch(() => {});
+      await reportOpsError("cashfree-webhook", (err as Error).message, {
+        eventId,
+        type,
+      });
       throw err;
     }
   }
@@ -389,6 +397,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   } catch (err) {
     await q.releaseBillingEventClaim(eventId).catch(() => {});
+    await reportOpsError("cashfree-webhook", (err as Error).message, {
+      eventId,
+      type,
+    });
     throw err;
   }
 }

@@ -414,6 +414,26 @@ _last_positions_sig: dict[str, tuple] = {}
 _last_meta_sig: dict[str, tuple] = {}
 _last_equity_state: dict[str, tuple[float, float, int, float]] = {}  # uid -> (eq, unr, trades_today, monotonic_ts)
 _last_prune_at = 0.0
+_published_candles_sig: dict[tuple[str, str, str], tuple[int, float]] = {}
+_ops_error_last: dict[tuple[str, str], float] = {}
+
+_MARKET_CANDLES_DDL = """create table if not exists market_candles (
+  exchange   text not null,
+  pair       text not null,
+  interval   text not null,
+  bars_json  text not null,
+  updated_at integer not null,
+  primary key (exchange, pair, interval)
+)"""
+
+_OPS_ERRORS_DDL = """create table if not exists ops_errors (
+  id         text primary key,
+  source     text not null,
+  level      text not null default 'error',
+  message    text not null,
+  meta_json  text,
+  created_at integer not null
+)"""
 
 
 def mark_user_ready(user_id: str, live: bool = False) -> None:
@@ -884,3 +904,99 @@ def _notify_trades(user_id: str, trades: list[dict]) -> None:
         except Exception as e:  # noqa: BLE001 - notifications must never break publish
             from bot.reliability import scrub
             logging.getLogger("store").error("trade notify failed: %s", scrub(str(e)))
+
+
+def publish_market_candles(
+    db: D1,
+    shared_candles: dict[tuple[str, str, str], list[dict] | None],
+) -> int:
+    """Persist validated candle bars into D1 `market_candles` (throttled every 5m per pair)."""
+    if not shared_candles:
+        return 0
+    now_mono = time.monotonic()
+    now_s = int(time.time())
+    stmts: list[tuple[str, list]] = []
+
+    for key, bars in shared_candles.items():
+        if not bars or len(bars) < 2:
+            continue
+        last_ts = int(bars[-1].get("time") or 0)
+        with _state_lock:
+            prev = _published_candles_sig.get(key)
+            if prev is not None and prev[0] == last_ts and (now_mono - prev[1]) < 300.0:
+                continue
+        compact = [
+            [
+                int(b["time"]),
+                float(b["open"]),
+                float(b["high"]),
+                float(b["low"]),
+                float(b["close"]),
+                float(b.get("volume", 0.0) or 0.0),
+            ]
+            for b in bars[-260:]
+        ]
+        ex, pair, interval = key
+        stmts.append((
+            "insert into market_candles(exchange,pair,interval,bars_json,updated_at) values (?,?,?,?,?) "
+            "on conflict(exchange,pair,interval) do update set "
+            "bars_json=excluded.bars_json, updated_at=excluded.updated_at",
+            [ex, pair, interval, json.dumps(compact, separators=(",", ":")), now_s],
+        ))
+
+    if not stmts:
+        return 0
+    try:
+        db.batch(stmts)
+    except RuntimeError as e:
+        if "no such table: market_candles" not in str(e):
+            raise
+        db.query(_MARKET_CANDLES_DDL)
+        db.batch(stmts)
+
+    with _state_lock:
+        for (ex, pair, interval), _p in [
+            ((s[1][0], s[1][1], s[1][2]), s[1]) for s in stmts
+        ]:
+            b = shared_candles.get((ex, pair, interval))
+            if b:
+                _published_candles_sig[(ex, pair, interval)] = (int(b[-1].get("time") or 0), now_mono)
+    return len(stmts)
+
+
+def report_ops_error(
+    db: D1,
+    source: str,
+    message: str,
+    meta: dict | None = None,
+    level: str = "error",
+) -> None:
+    """Rate-limited persistent error logging into D1 `ops_errors`. Never raises."""
+    from bot.reliability import scrub
+
+    clean_msg = scrub(str(message))[:400]
+    dedupe_key = (source[:32], clean_msg[:80])
+    now_mono = time.monotonic()
+    with _state_lock:
+        last = _ops_error_last.get(dedupe_key, -1e9)
+        if now_mono - last < 900.0:
+            return
+        _ops_error_last[dedupe_key] = now_mono
+        if len(_ops_error_last) > 500:
+            _ops_error_last.clear()
+
+    now_s = int(time.time())
+    meta_json = scrub(json.dumps(meta, default=str))[:1000] if meta else None
+    params = [str(uuid.uuid4()), source[:40], level[:16], clean_msg, meta_json, now_s]
+    sql = "insert into ops_errors(id,source,level,message,meta_json,created_at) values (?,?,?,?,?,?)"
+    try:
+        db.query(sql, params)
+    except RuntimeError as e:
+        if "no such table: ops_errors" in str(e):
+            try:
+                db.query(_OPS_ERRORS_DDL)
+                db.query(sql, params)
+            except Exception:
+                pass
+    except Exception:
+        pass
