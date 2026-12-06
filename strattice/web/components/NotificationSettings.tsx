@@ -96,11 +96,8 @@ export function NotificationSettings({
   return (
     <section className="card p-5" data-tour="notifications">
       <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
-        Notifications
+        Trade notifications
       </h2>
-      <p className="mt-1 text-sm text-muted">
-        Get a message every time a strategy places a buy or sell.
-      </p>
 
       <div className="mt-4 space-y-4">
         {/* Email */}

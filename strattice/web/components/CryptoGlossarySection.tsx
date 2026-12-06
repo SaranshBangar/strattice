@@ -70,15 +70,11 @@ export function CryptoGlossarySection() {
     <section id="learn" className="scroll-mt-20 space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-accent">
-            crypto &amp; strategy glossary
-          </span>
-          <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-fg">
-            Learn the terms before you risk a rupee
+          <h2 className="font-display text-xl font-semibold tracking-tight text-fg">
+            Crypto &amp; indicator glossary
           </h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted">
-            Hover any dotted term anywhere on Strattice for a quick summary, or
-            click it to jump straight to its full explanation and example here.
+          <p className="mt-1 text-sm text-muted">
+            Hover dotted terms anywhere on Strattice for quick definitions.
           </p>
         </div>
         <LearningModeToggle />

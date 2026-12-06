@@ -32,11 +32,8 @@ export function CurrencySettings({ initial }: { initial: string }) {
   return (
     <section className="card p-5">
       <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
-        Currency
+        Display currency
       </h2>
-      <p className="mt-1 text-sm text-muted">
-        Preferred currency for amounts shown across the app.
-      </p>
       <div className="mt-4 max-w-xs">
         <Select
           value={currency}

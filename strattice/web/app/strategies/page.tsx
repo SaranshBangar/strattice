@@ -33,15 +33,9 @@ export default async function StrategiesPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight">
-            Strategies
-          </h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted">
-            Pick a template - or build your own - preview exactly where it would
-            have entered and exited on live market data, then add it.
-          </p>
-        </div>
+        <h1 className="font-display text-2xl font-semibold tracking-tight">
+          Strategies
+        </h1>
         <div className="flex flex-wrap items-center gap-2">
           <a
             href="#learn"
@@ -90,19 +84,14 @@ export default async function StrategiesPage() {
       {/* Recurring buy (DCA): simulator only until the engine can run it live. */}
       <section className="card p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-medium text-fg">
-              {DCA_META.label}
-              <span className="ml-2 rounded-sm bg-inset px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-faint">
-                {DCA_META.kind}
-              </span>
-            </h2>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
-              {DCA_META.blurb}
-            </p>
-          </div>
+          <h2 className="text-sm font-medium text-fg">
+            {DCA_META.label}
+            <span className="ml-2 rounded-sm bg-inset px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-faint">
+              {DCA_META.kind}
+            </span>
+          </h2>
           <span className="rounded-md bg-accent/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-accent">
-            preview only
+            simulator only
           </span>
         </div>
         <DcaPreview />

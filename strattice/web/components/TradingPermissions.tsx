@@ -37,9 +37,6 @@ export function TradingPermissions({ initial }: { initial: boolean }) {
       <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
         Trading permissions
       </h2>
-      <p className="mt-1 text-sm text-muted">
-        Extra capabilities that stay locked until you explicitly allow them.
-      </p>
 
       <div className="mt-4 flex items-center justify-between gap-4">
         <div className="min-w-0">
@@ -47,10 +44,9 @@ export function TradingPermissions({ initial }: { initial: boolean }) {
             Allow short-capable strategies
           </div>
           <div className="text-sm text-muted">
-            Unlocks the experimental long/short templates in the strategy
-            picker. They require a stop-loss <em>and</em> take-profit on every
-            add, and our own backtests found no edge in the short side on this
-            venue&apos;s history - read the warning before enabling one.
+            Spot exchanges do not short, so only the long side executes live and
+            short signals run in paper mode. Requires stop-loss and take-profit
+            on add.
           </div>
         </div>
         <Toggle
@@ -60,13 +56,6 @@ export function TradingPermissions({ initial }: { initial: boolean }) {
           label="Allow short-capable strategies"
         />
       </div>
-
-      <p className="mt-3 rounded-md bg-inset px-3 py-2 text-xs leading-relaxed text-muted">
-        Spot markets cannot short: the live engine executes only the long side
-        of these strategies, and their short signals run as paper/research
-        behavior. Turning this off never removes strategies you already added -
-        it only blocks new short-capable adds.
-      </p>
     </section>
   );
 }

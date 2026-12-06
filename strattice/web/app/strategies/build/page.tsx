@@ -32,44 +32,32 @@ export default async function BuildStrategyPage() {
         >
           ← Strategies
         </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-2.5">
-          <h1 className="font-display text-2xl font-semibold tracking-tight">
-            Build your own strategy
-          </h1>
-          <span className="rounded-sm bg-accent/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">
-            Pro feature
-          </span>
-        </div>
+        <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight">
+          Build your own strategy
+        </h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          Stack <Term k="signal">entry conditions</Term> - all must be true on
-          the same <Term k="candlestick">bar</Term> to buy - and set the exits.
-          Every change re-simulates instantly on live market data and across
-          four <Term k="backtest">history windows</Term>, and your{" "}
-          <Term k="strategy">strategy</Term> runs on the same risk-managed
-          engine as the stock templates.{" "}
+          Stack <Term k="signal">entry rules</Term> on each{" "}
+          <Term k="candlestick">daily bar</Term> and preview across four{" "}
+          <Term k="backtest">history windows</Term>.{" "}
           <Link
             href="/strategies#learn"
             className="text-accent underline-offset-2 hover:underline"
           >
-            Browse indicator glossary →
+            Glossary →
           </Link>
         </p>
       </div>
 
       {!pro && !enforced && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/25 bg-accent/5 px-4 py-3 text-xs text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/25 bg-accent/5 px-4 py-2.5 text-xs text-muted">
           <span>
-            <span className="font-semibold text-fg">
-              Free through December:
-            </span>{" "}
-            Custom Strategy Builder moves to Strattice Pro on 1 January 2027
-            (₹199/mo or ₹1,499/yr). Early-access users receive 1 year of Pro free.
+            Free through December · Pro required from 1 Jan 2027 (early-access users get 1 year free).
           </span>
           <Link
             href="/billing"
             className="font-mono text-[11px] font-medium text-accent underline-offset-2 hover:underline"
           >
-            View plans →
+            Plans →
           </Link>
         </div>
       )}

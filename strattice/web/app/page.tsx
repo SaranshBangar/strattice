@@ -40,16 +40,16 @@ const STRATS: [keyof typeof STRATEGY_META, string][] = [
 ];
 
 const NUMBERS: [string, string][] = [
-  ["8", "daily templates that survived 9 years of two-exchange backtests"],
-  ["4", "risk checks in front of every single order"],
-  ["0.24–1.5%", "real round-trip cost (Binance – CoinDCX), modeled in every simulation"],
-  ["₹0", "through December · Pro starts 1 Jan 2027 (₹199/mo)"],
+  ["8", "daily templates backtested from 2017 to 2026"],
+  ["4", "risk limits checked before every order"],
+  ["0.24–1.5%", "round-trip exchange fees, GST, and TDS modeled"],
+  ["₹0", "through December · Pro starts 1 Jan 2027"],
 ];
 
 const STEPS: [string, string][] = [
-  ["Connect your exchange", "Add a CoinDCX or Binance API key with withdrawals off - the bot can trade for you, never take money out."],
-  ["Pick a ready-made strategy", "Every entry and exit marked on real market data before you commit to anything."],
-  ["Let it do the rest", "Paper mode first: real prices, fake money. Flip to live when the numbers earn it - from then on the bot does the buying AND the selling on its own."],
+  ["Connect your exchange", "Add a CoinDCX or Binance key with withdrawals turned off."],
+  ["Pick a strategy", "See every simulated buy and sell on real price history first."],
+  ["Start in Practice Mode", "Test with virtual money first; switch to live trading only when ready."],
 ];
 
 // The engine's order path, stage by stage. This mirrors what the code actually
@@ -57,20 +57,20 @@ const STEPS: [string, string][] = [
 const PIPELINE: [string, string, string[]][] = [
   [
     "signal",
-    "Each enabled strategy evaluates the latest candle and emits BUY, SELL or HOLD. Every decision is logged, including the boring ones.",
+    "Enabled strategies check each daily candle and log BUY, SELL, or HOLD.",
     [],
   ],
   [
     "risk gate",
-    "A blocked order is a normal outcome, not an error. Any breached limit stops the trade before it exists.",
+    "Any breached limit blocks the trade before an order is sent.",
     ["position size cap", "daily loss limit", "trades-per-day cap", "capital-at-risk ceiling"],
   ],
   [
     "executor",
-    "One order path for everything. Idempotent order ids survive restarts; protective exits override the strategy's own signal.",
-    ["hard stop-loss", "take-profit / trailing stop", "Practice Mode first"],
+    "Protective stops and trailing exits override strategy signals when hit.",
+    ["hard stop-loss", "trailing stop", "Practice Mode first"],
   ],
-  ["your exchange", "The order lands on your own CoinDCX or Binance account, placed with your key. Fills, fees, P&L and TDS are persisted per trade.", []],
+  ["your exchange", "Orders fill on your own CoinDCX or Binance account with fees and TDS logged.", []],
 ];
 
 // One ₹10,000 round trip on an INR pair. These are the numbers most bots
@@ -84,42 +84,38 @@ const COST_ROWS: [string, string, string][] = [
 ];
 
 const FEATURES: [string, string][] = [
-  ["Every strategy template", "Eight trend, breakout and volatility systems, re-tested on 2017-2026 Binance and 2021-2026 CoinDCX history at each exchange's real costs."],
-  ["Entry / exit previews", "Simulated on real candles, entries and exits on the chart, before you add it."],
-  ["Build your own", "Compose entry rules from indicator blocks and backtest while you design."],
-  ["Full analytics dashboard", "Equity curve, drawdown, daily P&L, win rate, per-strategy breakdown."],
-  ["Hands-off, entry to exit", "The bot buys, manages and sells on its own - hard stops, trailing exits, daily loss limits and a kill switch watch every position 24/7."],
-  ["Practice Mode first", "Realistic virtual trades with fees and TDS before a single rupee goes live."],
+  ["8 tested templates", "Trend and breakout systems tested on 2017-2026 Binance and 2021-2026 CoinDCX data."],
+  ["Chart previews", "Simulated entries and exits plotted directly on historical candles."],
+  ["Custom builder", "Combine your own entry conditions and backtest across four windows."],
+  ["Analytics", "Equity curve, drawdown, win rate, and CSV exports in one place."],
+  ["24/7 exits", "Hard stop-losses, ATR trailing stops, and a one-click off switch."],
+  ["Practice Mode first", "Virtual trades at real market prices before any capital goes live."],
 ];
 
 const FAQ: [string, string][] = [
   [
-    "Do I need to know anything about trading?",
-    "No. The strategies are pre-built and previewed on real data before you add them, every piece of jargon on the site has a plain-English explanation a hover away, and everything starts in paper mode. You can learn by watching the bot work without risking anything.",
+    "Do I need trading experience?",
+    "No. Templates are ready to run, every technical term has a hover definition, and new bots start in Practice Mode with virtual money.",
   ],
   [
     "How much money do I need to start?",
-    "None. Paper mode trades fake money on real live prices - fees, taxes and all - so the results are honest without a rupee at risk. Going live later is a separate, explicit choice, and even then you set the position size caps.",
+    "Zero to try it. Practice Mode runs on real prices with virtual money until you choose to turn live trading on.",
   ],
   [
-    "Where does my money actually sit?",
-    "In your own CoinDCX or Binance account, the whole time. Strattice holds an API key you create, with withdrawals disabled, and uses it only to read balances and place orders. We cannot move funds out, and we never touch custody.",
+    "Where does my money sit?",
+    "In your own CoinDCX or Binance account. API keys stay encrypted with withdrawals turned off, so Strattice can trade but cannot withdraw.",
   ],
   [
     "Can a strategy lose money?",
-    "Yes. Every strategy here can and sometimes will lose. That's what the hard stops, daily loss limit and kill switch are for. Nothing on this site is a guarantee of profit, and simulated results never promise live ones.",
+    "Yes. Markets trend and chop, and every strategy takes losses. Hard stops and daily loss caps limit the damage, and backtests never promise future returns.",
   ],
   [
-    "Can I try it without risking anything?",
-    "That's the default. New bots start in Practice Mode: the engine simulates trades at real prices, including fees, GST and TDS, so your dashboard numbers are honest. You switch to real money explicitly, and only when you choose to.",
-  ],
-  [
-    "Can I stop instantly?",
-    "Turn the bot off from your account page and no new trades start (takes effect within a minute). One honest detail: a strategy disabled while holding an open trade keeps managing that trade until it closes cleanly.",
+    "Can I stop the bot anytime?",
+    "Yes. Flip the switch on your Account page and new orders stop within a minute. Open trades keep their protective exits until they close.",
   ],
   [
     "How does pricing work?",
-    "Everything stays free through December 2026 so you can paper-trade with live data first. Starting 1 January 2027, Practice Mode (with 2 starter templates and 1 active strategy) stays free forever, while Real Money trading, all 8 templates, the Custom Strategy Builder, and unlimited active strategies move to Pro (₹199/mo, ₹999 for 6 months, or ₹1,499/year). Accounts created before 1 Jan 2027 receive 1 year of Pro free.",
+    "Everything is free through December 2026. From 1 January 2027, Practice Mode with 2 starter templates and 1 active strategy stays free; Pro (₹199/mo, ₹999/6m, or ₹1,499/yr) unlocks live trading, all 8 templates, the Custom Builder, and unlimited strategies. Early-access accounts get 1 year of Pro free.",
   ],
 ];
 
@@ -136,24 +132,17 @@ export default function Home() {
         <div>
           <div className="eyebrow flex items-center gap-2">
             <span className="h-1.5 w-1.5 rounded-[1px] bg-gain" />
-            Non-custodial · CoinDCX + Binance · Free during early access
+            Non-custodial · CoinDCX + Binance
           </div>
           <h1 className="mt-5 font-display text-4xl font-bold leading-[1.05] tracking-tight sm:text-5xl">
-            Algorithmic trading that runs on your <span className="text-accent">own</span> account.
+            Automated trading on your <span className="text-accent">own</span> account.
           </h1>
           <p className="mt-5 max-w-lg text-lg text-muted">
-            Pick a rulebook. Watch it practice with{" "}
-            <span className="font-medium text-fg">fake money on real prices</span>
-            . Go live only once it has{" "}
-            <span className="font-medium text-fg">earned your trust</span>, and then
-            it does{" "}
-            <span className="font-medium text-fg">
-              the buying and the selling
-            </span>{" "}
-            on its own. No charts to watch, no orders to place.
+            Pick a strategy, watch it trade virtual money on real prices, and
+            switch to live orders only when you are ready.
           </p>
           <HeroCta />
-          <p className="mt-4 font-mono text-[11px] uppercase tracking-wider text-faint">no card · withdrawals stay disabled · Practice Mode by default</p>
+          <p className="mt-4 font-mono text-[11px] uppercase tracking-wider text-faint">no card · withdrawals off · Practice Mode by default</p>
           <a
             href="#learn"
             className="mt-3 inline-block text-sm text-dim underline decoration-line underline-offset-4 transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -194,30 +183,26 @@ export default function Home() {
           English, then an animated demo of one strategy doing its job. */}
       <section id="learn" className="scroll-mt-20">
         <Reveal>
-          <h2 className="eyebrow">New to trading?</h2>
-          <p className="mt-2 max-w-2xl font-display text-2xl font-semibold tracking-tight">What is algorithmic trading?</p>
+          <h2 className="font-display text-2xl font-semibold tracking-tight">What is algorithmic trading?</h2>
         </Reveal>
         <Reveal stagger>
           <div className="mt-5 grid gap-3 sm:grid-cols-3">
             <div className="card p-5">
-              <h3 className="font-display text-base font-semibold tracking-tight text-fg">A strategy is a rulebook</h3>
+              <h3 className="font-display text-base font-semibold tracking-tight text-fg">Written rules</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                A <Term k="strategy">strategy</Term> is written-down rules: if the price does X, buy; if Y, sell. Exact rules can be tested on years
-                of history (a <Term k="backtest">backtest</Term>) first.
+                A <Term k="strategy">strategy</Term> buys when rule X triggers and sells on Y. You can run a <Term k="backtest">backtest</Term> across years of candles first.
               </p>
             </div>
             <div className="card p-5">
-              <h3 className="font-display text-base font-semibold tracking-tight text-fg">The bot never sleeps or panics</h3>
+              <h3 className="font-display text-base font-semibold tracking-tight text-fg">Runs 24/7</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                It applies the same rules every time - no revenge trades, no 3am chases. It waits for a <Term k="signal">signal</Term> and follows the
-                plan.
+                The bot checks daily candles, waits for a <Term k="signal">signal</Term>, and executes without manual screen watching.
               </p>
             </div>
             <div className="card p-5">
-              <h3 className="font-display text-base font-semibold tracking-tight text-fg">You keep the controls</h3>
+              <h3 className="font-display text-base font-semibold tracking-tight text-fg">Controls built in</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                Everything starts in <Term k="paper trading">paper trading</Term>. Every trade carries a <Term k="stop-loss">stop-loss</Term>, and
-                your funds never leave your own exchange account.
+                Bots start in <Term k="paper trading">paper trading</Term> with a <Term k="stop-loss">stop-loss</Term> on every order while money stays on your exchange.
               </p>
             </div>
           </div>
@@ -259,16 +244,13 @@ export default function Home() {
         </Reveal>
       </section>
 
-      {/* The execution path - what actually happens between a signal and a fill */}
+      {/* How every order executes */}
       <section>
         <Reveal>
           <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="eyebrow">The execution path</h2>
-              <p className="mt-2 max-w-2xl font-display text-2xl font-semibold tracking-tight">
-                Four stages between a signal and your exchange. Risk sits in the middle, always.
-              </p>
-            </div>
+            <h2 className="font-display text-2xl font-semibold tracking-tight">
+              How every order executes
+            </h2>
             <span className="font-mono text-[11px] uppercase tracking-wider text-faint">signal → risk → execute → fill</span>
           </div>
         </Reveal>
@@ -301,22 +283,14 @@ export default function Home() {
         </Reveal>
       </section>
 
-      {/* Costs - the honest section. Most bots pretend friction doesn't exist. */}
+      {/* Costs */}
       <section id="costs" className="scroll-mt-20 grid items-start gap-10 lg:grid-cols-[1fr_0.9fr]">
         <Reveal>
-          <h2 className="eyebrow">Costs, modeled honestly</h2>
-          <p className="mt-2 font-display text-2xl font-semibold tracking-tight">
-            Every round trip on an Indian exchange costs about 1.5% before you earn a rupee.
-          </p>
-          <p className="mt-4 max-w-xl text-sm leading-relaxed text-muted">
-            Fees on both legs, GST on those fees, 1% TDS on every sell - every number on Strattice is{" "}
-            <span className="text-fg">net of the full friction stack</span>, which is why the engine trades slow{" "}
-            <span className="text-fg">daily bars</span>.
-          </p>
+          <h2 className="font-display text-2xl font-semibold tracking-tight">
+            Costs, modeled upfront
+          </h2>
           <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted">
-            On <span className="text-fg">Binance</span> the same round trip is about{" "}
-            <span className="text-fg">0.24%</span>: a 0.1% fee plus GST each side and no TDS withheld (the tax is still yours to file).
-            Simulations charge whichever exchange you link.
+            Every INR round trip pays exchange fees, GST, and 1% TDS on the sell leg (~1.47% total). Binance costs ~0.24% round trip with no TDS withheld. Every chart and simulation deducts the costs for whichever exchange you connect.
           </p>
         </Reveal>
         <Reveal>
@@ -375,21 +349,15 @@ export default function Home() {
         </Reveal>
       </section>
 
-      {/* New Year Pricing Preview - Free through Dec, Free vs Pro from 1 Jan 2027 */}
+      {/* Features */}
       <section id="features" className="scroll-mt-20">
         <Reveal>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="font-display text-2xl font-semibold tracking-tight">
-                Free through December. Simple Free &amp; Pro tiers on 1 Jan 2027.
-              </h2>
-              <p className="mt-1 text-sm text-muted">
-                No per-trade fees, no surprise markups. Early-access accounts
-                get 1 year of Founding Pro free.
-              </p>
-            </div>
+            <h2 className="font-display text-2xl font-semibold tracking-tight">
+              What is included
+            </h2>
             <span className="rounded-sm bg-gain/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-gain">
-              Dec 2026 · Free Preview
+              Free through Dec 2026
             </span>
           </div>
         </Reveal>
@@ -411,12 +379,9 @@ export default function Home() {
       <section id="pricing" className="scroll-mt-20">
         <Reveal>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="eyebrow">Pricing starting 1 January 2027</p>
-              <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-                Start in Practice Mode free. Upgrade when you trade real money.
-              </h2>
-            </div>
+            <h2 className="font-display text-2xl font-semibold tracking-tight">
+              Pricing starting 1 January 2027
+            </h2>
             <span className="rounded-sm bg-accent/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-accent">
               Early access · 1 yr Pro free
             </span>
@@ -432,14 +397,11 @@ export default function Home() {
                 ₹0 <span className="text-xs font-normal text-muted">/ forever</span>
               </span>
             </div>
-            <p className="mt-2 text-sm text-muted">
-              Learn automated trend-following on real prices with virtual funds.
-            </p>
             <ul className="mt-4 space-y-2 text-sm text-dim">
-              <li>• Practice Mode (paper trading with real exchange feeds)</li>
+              <li>• Practice Mode on live market prices</li>
               <li>• 2 starter templates (Bollinger Breakout &amp; Donchian Trend)</li>
               <li>• 1 active strategy at a time</li>
-              <li>• Full PnL dashboard, charts &amp; trade history CSV export</li>
+              <li>• Dashboard charts &amp; CSV export</li>
             </ul>
           </div>
 
@@ -450,21 +412,18 @@ export default function Home() {
                   Pro
                 </h3>
                 <span className="rounded-sm bg-accent/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">
-                  ₹125/mo annual
+                  ₹999 / 6m · ₹1,499 / yr
                 </span>
               </div>
               <span className="font-mono text-lg font-semibold text-accent">
                 ₹199 <span className="text-xs font-normal text-muted">/ mo</span>
               </span>
             </div>
-            <p className="mt-2 text-sm text-muted">
-              Or save with prepaid passes: ₹999 for 6 months · ₹1,499 for 1 year.
-            </p>
             <ul className="mt-4 space-y-2 text-sm text-fg">
-              <li>• Real Money execution on CoinDCX &amp; Binance</li>
-              <li>• All 8 battle-tested strategy templates</li>
-              <li>• Custom Strategy Builder with multi-window backtests</li>
-              <li>• Unlimited active strategies across all markets</li>
+              <li>• Live orders on CoinDCX &amp; Binance</li>
+              <li>• All 8 strategy templates</li>
+              <li>• Custom Strategy Builder</li>
+              <li>• Unlimited active strategies</li>
             </ul>
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <Link
@@ -474,19 +433,18 @@ export default function Home() {
                 View Pro plans
               </Link>
               <span className="text-xs text-muted">
-                Free for everyone until 31 Dec 2026
+                Free until 31 Dec 2026
               </span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Which strategy fits you? Five questions, one honest starting point. */}
+      {/* Strategy quiz */}
       <section id="quiz" className="scroll-mt-20">
         <Reveal>
           <div className="mb-5">
-            <h2 className="eyebrow">Not sure where to start?</h2>
-            <p className="mt-2 max-w-2xl font-display text-2xl font-semibold tracking-tight">Five questions, one honest starting point.</p>
+            <h2 className="font-display text-2xl font-semibold tracking-tight">Find a starting strategy</h2>
           </div>
         </Reveal>
         <Reveal>
@@ -494,24 +452,22 @@ export default function Home() {
         </Reveal>
       </section>
 
-      {/* FAQ - the questions a skeptical trader actually asks */}
+      {/* FAQ */}
       <section id="faq" className="scroll-mt-20 grid gap-10 lg:grid-cols-[0.8fr_1.2fr]">
         <Reveal>
-          <h2 className="eyebrow">Straight answers</h2>
-          <p className="mt-2 font-display text-2xl font-semibold tracking-tight">The questions a skeptical trader should ask.</p>
+          <h2 className="font-display text-2xl font-semibold tracking-tight">Common questions</h2>
         </Reveal>
         <Reveal>
           <FaqList items={FAQ} />
         </Reveal>
       </section>
 
-      {/* Final CTA - one quiet band */}
+      {/* Final CTA */}
       <Reveal className="!mt-12">
         <section className="card relative overflow-hidden px-6 py-12 text-center sm:px-10">
           <div className="relative">
-            <p className="eyebrow">Start in Practice Mode</p>
-            <h2 className="mx-auto mt-3 max-w-xl font-display text-3xl font-bold leading-tight tracking-tight">
-              Watch a strategy trade your account without spending a rupee.
+            <h2 className="mx-auto max-w-xl font-display text-3xl font-bold leading-tight tracking-tight">
+              Try a strategy with virtual money first.
             </h2>
             <div className="flex justify-center">
               <HeroCta />
