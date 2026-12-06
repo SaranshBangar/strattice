@@ -11,6 +11,7 @@ import { StrategyQuiz } from "@/components/StrategyQuiz";
 import { DcaPreview } from "@/components/DcaPreview";
 import { DCA_META } from "@/lib/strategies";
 import { isPricingEnforced, isProTier } from "@/lib/pricing";
+import { CryptoGlossarySection } from "@/components/CryptoGlossarySection";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,13 @@ export default async function StrategiesPage() {
             have entered and exited on live market data, then add it.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="#learn"
+            className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs text-accent transition-colors hover:bg-white/10"
+          >
+            Learn terms ↓
+          </a>
           <span className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs text-muted">
             {tier.tradesPerDay} trades/day
           </span>
@@ -69,14 +76,16 @@ export default async function StrategiesPage() {
           <StrategyQuiz />
         </section>
       )}
-      <StrategyManager
-        strategies={strategies}
-        breakdown={breakdown}
-        allowShorting={allowShorting}
-        exchange={creds.exchange}
-        isPro={pro}
-        pricingEnforced={enforced}
-      />
+      <div id="strategy-picker" className="scroll-mt-20">
+        <StrategyManager
+          strategies={strategies}
+          breakdown={breakdown}
+          allowShorting={allowShorting}
+          exchange={creds.exchange}
+          isPro={pro}
+          pricingEnforced={enforced}
+        />
+      </div>
 
       {/* Recurring buy (DCA): simulator only until the engine can run it live. */}
       <section className="card p-5">
@@ -98,6 +107,8 @@ export default async function StrategiesPage() {
         </div>
         <DcaPreview />
       </section>
+
+      <CryptoGlossarySection />
     </div>
   );
 }

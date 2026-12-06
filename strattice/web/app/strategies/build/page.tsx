@@ -8,6 +8,7 @@ export const metadata: Metadata = {
 };
 import * as q from "@/lib/queries";
 import { StrategyBuilder } from "@/components/StrategyBuilder";
+import { Term } from "@/components/Term";
 import { isPricingEnforced, isProTier } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
@@ -40,10 +41,18 @@ export default async function BuildStrategyPage() {
           </span>
         </div>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          Stack entry conditions - all must be true on the same bar to buy - and
-          set the exits. Every change re-simulates instantly on live market data
-          and across four history windows, and your strategy runs on the same
-          risk-managed engine as the stock templates.
+          Stack <Term k="signal">entry conditions</Term> - all must be true on
+          the same <Term k="candlestick">bar</Term> to buy - and set the exits.
+          Every change re-simulates instantly on live market data and across
+          four <Term k="backtest">history windows</Term>, and your{" "}
+          <Term k="strategy">strategy</Term> runs on the same risk-managed
+          engine as the stock templates.{" "}
+          <Link
+            href="/strategies#learn"
+            className="text-accent underline-offset-2 hover:underline"
+          >
+            Browse indicator glossary →
+          </Link>
         </p>
       </div>
 

@@ -10,6 +10,7 @@ import "@fontsource/ibm-plex-mono/600.css";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
 import { ToastProvider } from "@/components/Toast";
+import { LearningModeProvider } from "@/components/LearningModeProvider";
 import { Walkthrough } from "@/components/Walkthrough";
 import { JsonLd } from "@/components/JsonLd";
 import {
@@ -119,6 +120,7 @@ export default function RootLayout({
           Skip to content
         </a>
         <ToastProvider>
+          <LearningModeProvider>
           <Walkthrough />
           <Nav />
           <main id="main" className="mx-auto max-w-5xl px-4 py-10">
@@ -184,6 +186,7 @@ export default function RootLayout({
               </div>
             </div>
           </footer>
+          </LearningModeProvider>
         </ToastProvider>
         <Analytics />
         <SpeedInsights />
