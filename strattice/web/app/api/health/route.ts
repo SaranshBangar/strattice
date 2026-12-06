@@ -4,11 +4,18 @@ import { d1First } from "@/lib/d1";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const HEALTH_TTL_MS = 5_000;
+let lastOkTs = 0;
+
 export async function GET() {
   try {
-    await d1First("select 1 as ok");
+    const now = Date.now();
+    if (now - lastOkTs > HEALTH_TTL_MS) {
+      await d1First("select 1 as ok");
+      lastOkTs = now;
+    }
     return NextResponse.json(
-      { ok: true, ts: Math.floor(Date.now() / 1000) },
+      { ok: true, ts: Math.floor(now / 1000) },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {

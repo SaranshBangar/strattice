@@ -86,7 +86,15 @@ export async function GET(req: Request) {
           v: Number(k[5]),
         }),
       );
-      return NextResponse.json({ pair, symbol, interval, candles });
+      return NextResponse.json(
+        { pair, symbol, interval, candles },
+        {
+          headers: {
+            "Cache-Control":
+              "public, s-maxage=5, stale-while-revalidate=30",
+          },
+        },
+      );
     } catch {
       lastStatus = 0; // network error; fall through to the next mirror
     }

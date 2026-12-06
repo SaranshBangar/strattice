@@ -5,7 +5,9 @@ Position model: long-only, flat<->long, full capital allocation.
   SELL fires only when long   -> qty = full open position (close)
 The executor still owns all risk gating and idempotency.
 """
+import json
 import logging
+import json
 import logging.handlers
 import math
 import os
@@ -52,19 +54,20 @@ def _setup_logging() -> None:
 
 
 class Engine:
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, *, client=None):
         self.cfg = cfg
         self.interval = cfg["engine"]["candle_interval"]
         self.limit = int(cfg["engine"]["candle_limit"])
         self.poll = int(cfg["engine"]["poll_seconds"])
         self.exchange = config.exchange(cfg)
-        self.client = make_client(self.exchange)
+        self.client = client if client is not None else make_client(self.exchange)
         self.risk = RiskManager(cfg, client=self.client)
         self.executor = Executor(cfg, self.client, self.risk)
         self._shutdown = threading.Event()
         self.strategies = self._build_strategies(cfg)
         self._migrate_legacy_positions(cfg)
         self._bad_feed_alerted: dict[str, float] = {}  # market -> monotonic ts of last alert
+        self._last_hold_bar: dict[tuple[str, str], int] = {}
         self._last_drift_check = 0.0                   # monotonic ts of last balance reconcile
         # Intraday crash brake (config engine.crash_brake, DEFAULT OFF): also check the
         # hard stop against the in-progress bar between daily closes. The v7 portfolio
@@ -168,6 +171,11 @@ class Engine:
         strat.exit_ladder_k = float(s.get("exit_ladder_k", 3.5) or 3.5)
         strat.sleeve_frac = sleeves.get(strat.name, 0.0)  # fraction of equity this strategy may deploy
         strat.entries_enabled = entries_enabled           # disabled-but-open -> exits only, no new BUYs
+        strat._signal_sig = (
+            s["module"],
+            json.dumps(s.get("params") or {}, sort_keys=True),
+            s["market"],
+        )
         return strat
 
     def _migrate_legacy_positions(self, cfg: dict) -> None:
@@ -230,7 +238,7 @@ class Engine:
         Open-position state lives in the audit DB (keyed by name+market), not the strategy object,
         so dropping/rebuilding objects never loses a position."""
         try:
-            new = self._build_strategies(config.load())
+            new = self._build_strategies(config.current_cfg())
         except Exception:  # noqa: BLE001 - a bad/half-written config must not kill the loop
             log.exception("config reload failed; keeping current strategies")
             return
@@ -355,19 +363,32 @@ class Engine:
                             "never trade. Raise its weight, cut strategies, or fund the wallet.",
                             strat.name, sleeve_notional, min_n, strat.market)
 
-    def run_once(self) -> None:
-        # Strategies can share a market (e.g. two strategies both on I-BTC_INR); memoize the
-        # candle fetch per (market, interval) for this pass so they don't each issue their own
-        # duplicate public HTTP GET. Cleared every call so the next pass fetches fresh data.
-        candle_cache: dict[tuple[str, str], list[dict]] = {}
+    def run_once(
+        self,
+        *,
+        shared_candles: dict[tuple[str, str, str], list[dict] | None] | None = None,
+        signal_memo: tuple[dict, threading.Lock] | None = None,
+    ) -> None:
+        # Strategies can share a market; use supervisor-warmed shared_candles when provided
+        # to eliminate redundant per-user exchange HTTP calls, else memoize per cycle.
+        candle_cache: dict[tuple[str, str], list[dict] | None] = {}
         overlay_mult: float | None = None  # computed lazily, once per cycle
+        if shared_candles is not None and self.btc_filter.get("enabled", False):
+            btc_mkt = str(self.btc_filter.get("market", "I-BTC_INR"))
+            btc_skey = (self.exchange, btc_mkt, self.interval)
+            if btc_skey in shared_candles:
+                candle_cache[(btc_mkt, self.interval)] = shared_candles[btc_skey]
         for strat in self.strategies:
             if self._shutdown.is_set():
                 break
             try:
                 key = (strat.market, self.interval)
                 if key not in candle_cache:
-                    candle_cache[key] = self._validated_candles(strat.market)
+                    skey = (self.exchange, strat.market, self.interval)
+                    if shared_candles is not None and skey in shared_candles:
+                        candle_cache[key] = shared_candles[skey]
+                    else:
+                        candle_cache[key] = self._validated_candles(strat.market)
                 candles = candle_cache[key]
                 if candles is None:  # integrity check failed -> HOLD, already alerted
                     continue
@@ -377,8 +398,29 @@ class Engine:
                 last = closed[-1]
                 price, ts = last["close"], last["time"]
 
-                action = strat.decide(closed)
-                audit.log_signal(strat.name, strat.market, action, price)
+                if signal_memo is not None and hasattr(strat, "_signal_sig"):
+                    memo_dict, memo_lock = signal_memo
+                    mkey = (*strat._signal_sig, self.interval, ts, len(closed))
+                    with memo_lock:
+                        cached_action = memo_dict.get(mkey)
+                    if cached_action is None:
+                        action = strat.decide(closed)
+                        with memo_lock:
+                            memo_dict[mkey] = action
+                    else:
+                        action = cached_action
+                else:
+                    action = strat.decide(closed)
+
+                # Deduplicate unchanged HOLD signal logs on the same closed bar so 1,500 users
+                # polling every 60s don't churn SQLite writes when bars haven't advanced.
+                hkey = (strat.name, strat.market)
+                if action != "HOLD" or self._last_hold_bar.get(hkey) != ts:
+                    audit.log_signal(strat.name, strat.market, action, price)
+                    if action == "HOLD":
+                        self._last_hold_bar[hkey] = ts
+                    else:
+                        self._last_hold_bar.pop(hkey, None)
 
                 pos_qty, avg = audit.get_position(strat.name, strat.market)
 
@@ -493,7 +535,7 @@ class Engine:
         path = audit.backup_db()
         if path:
             log.info("bot.db backed up to %s", path)
-        if config.LIVE:
+        if config.is_live():
             try:
                 changes = reconcile.heal_lost_confirmations(self.client)
             except Exception:  # noqa: BLE001 - reconcile trouble must not stop the engine
@@ -510,7 +552,7 @@ class Engine:
         """Cheap periodic upkeep, called once per poll cycle: a daily DB snapshot
         (idempotent per UTC day) and, LIVE, an hourly wallet-vs-book drift check."""
         audit.backup_db()
-        if config.LIVE and time.monotonic() - self._last_drift_check >= self._DRIFT_CHECK_EVERY:
+        if config.is_live() and time.monotonic() - self._last_drift_check >= self._DRIFT_CHECK_EVERY:
             self._last_drift_check = time.monotonic()
             problems = reconcile.check_balance_drift(self.client)
             for p in problems:
@@ -538,7 +580,7 @@ class Engine:
         restart. Mirror the supervisor's own _crash_reset here: a config change means crash
         history no longer applies, so wipe the window and return without counting."""
         try:
-            marker = config.DB_PATH.parent / "engine_starts"
+            marker = config.db_path().parent / "engine_starts"
             marker.parent.mkdir(parents=True, exist_ok=True)
             if config.SUPPRESS_START_ALERT:
                 marker.unlink(missing_ok=True)

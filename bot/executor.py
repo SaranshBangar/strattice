@@ -81,7 +81,7 @@ class Executor:
             # definitive "no such fill" clears the key for a retry; a fill heals the
             # book instead, and an unknown answer keeps the conservative skip (a blind
             # resend could double-fire).
-            if prior == "error" and config.LIVE:
+            if prior == "error" and config.is_live():
                 from . import reconcile  # local import avoids a module cycle
                 outcome = reconcile.resolve_stuck_order(self.client, coid)
                 if outcome == "retry":
@@ -109,7 +109,7 @@ class Executor:
             audit.log_order({
                 "client_order_id": coid, "strategy": strategy, "market": market,
                 "side": side, "qty": qty, "price": price, "notional": notional,
-                "status": "rejected", "dry_run": not config.LIVE,
+                "status": "rejected", "dry_run": not config.is_live(),
                 "response": {"reason": decision.reason},
             })
             log.warning("RISK BLOCK %s %s %s: %s", strategy, market, side, decision.reason)
@@ -134,7 +134,7 @@ class Executor:
         response: dict = {}
         status = "dry_run"
 
-        if config.LIVE:
+        if config.is_live():
             try:
                 response = self.client.create_order(
                     market=market, side=side, qty=qty,
@@ -162,7 +162,7 @@ class Executor:
         # liquidity cap - so paper P&L reflects what a market order really pays. No-op when
         # slippage_bps and max_fill_notional are 0. risk.check() already cleared the FULL
         # notional, so a partial fill only ever takes LESS exposure than was approved.
-        if config.LIVE:
+        if config.is_live():
             # Prefer the exchange's own numbers when the create response carries them
             # (partial fills, real average price); fall back to the requested qty and
             # signal price when it doesn't. If the exchange explicitly reports an
@@ -230,7 +230,7 @@ class Executor:
         self._record({
             "client_order_id": coid, "strategy": strategy, "market": market,
             "side": side, "qty": fill_qty, "price": fill_price, "notional": fill_notional,
-            "status": status, "dry_run": not config.LIVE,
+            "status": status, "dry_run": not config.is_live(),
             "exchange_order_id": exchange_order_id, "realized_pnl": realized,
             "tds": tds_paid, "response": response,
         }, reuse_row)
@@ -244,13 +244,13 @@ class Executor:
             peak, entry_ts_val = max(old_peak, price), old_entry
         audit.set_position(strategy, market, new_qty, new_avg, peak, entry_ts_val)
 
-        tag = "LIVE" if config.LIVE else "DRY_RUN"
+        tag = "LIVE" if config.is_live() else "DRY_RUN"
         log.info("%s %s %s %s qty=%s @%s notional=%.2f pnl=%.2f%s",
                  tag, strategy, market, side, fill_qty, fill_price, fill_notional, realized,
                  f" PARTIAL(req {qty})" if partial else "")
         pnl_pct = (realized / fill_notional * 100) if fill_notional else 0.0
         ts_str = datetime.datetime.fromtimestamp(candle_ts / 1000, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        notify.send(notify.bullets(f"{side.upper()} filled · {market}{'' if config.LIVE else ' (dry run)'}", [
+        notify.send(notify.bullets(f"{side.upper()} filled · {market}{'' if config.is_live() else ' (dry run)'}", [
             ("Quantity", f"{fill_qty}" + (f" (partial of {qty})" if partial else "")),
             ("Price", f"{fill_price}"),
             ("Notional", f"{fill_notional:.2f}"),
@@ -260,7 +260,7 @@ class Executor:
             ("Time", ts_str),
         ]))
         notify.email_trade(side=side, market=market, qty=fill_qty, price=fill_price,
-                           notional=fill_notional, strategy=strategy, dry_run=not config.LIVE)
+                           notional=fill_notional, strategy=strategy, dry_run=not config.is_live())
         return {"status": status, "client_order_id": coid, "realized_pnl": realized}
 
     def kill(self) -> None:
@@ -269,7 +269,7 @@ class Executor:
         down, clock-drift halt) is logged but never prevents the halt itself."""
         log.critical("KILL SWITCH engaged")
         notify.send("KILL SWITCH engaged - cancelling open orders, halting.")
-        if config.LIVE:
+        if config.is_live():
             try:
                 self.client.cancel_all()  # no market => cancel every open order
             except ExchangeError as e:

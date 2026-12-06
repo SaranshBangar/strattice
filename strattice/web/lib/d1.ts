@@ -1,26 +1,28 @@
-// Cloudflare D1 over the REST API (no Workers binding on Vercel). Same DB the Python
-// supervisor reads/writes. Use `?` positional params (SQLite style).
-//
-// Local development: D1 IS SQLite and strattice/db/schema.sql is plain SQLite DDL, so
-// when the CF_* vars are absent (and we're not in production) queries run against a
-// local file instead - the whole app works without a Cloudflare account. Deployments
-// with CF_* set never touch this path.
-const ACCOUNT = process.env.CF_ACCOUNT_ID;
-const DB = process.env.CF_D1_DATABASE_ID;
-const TOKEN = process.env.CF_API_TOKEN;
+// Cloudflare D1 access via native Workers D1 Gateway (preferred, zero CF REST API
+// 1,200/5min cap + native batching), Cloudflare D1 REST API fallback, or local
+// node:sqlite for dev/load-testing. Use `?` positional params (SQLite style).
+const gatewayUrl = () => (process.env.D1_GATEWAY_URL || "").replace(/\/+$/, "");
+const gatewayToken = () => process.env.D1_GATEWAY_TOKEN || "";
+const cfAccount = () => process.env.CF_ACCOUNT_ID || "";
+const cfDb = () => process.env.CF_D1_DATABASE_ID || "";
+const cfToken = () => process.env.CF_API_TOKEN || "";
 
-const useLocal =
-  (!ACCOUNT || !DB || !TOKEN) && process.env.NODE_ENV !== "production";
+function useLocalMode(): boolean {
+  const hasGw = !!gatewayUrl() && !!gatewayToken();
+  const hasCf = !!cfAccount() && !!cfDb() && !!cfToken();
+  return !hasGw && !hasCf && (Boolean(process.env.D1_LOCAL_PATH) || process.env.NODE_ENV !== "production");
+}
 
 type SqliteDb = {
   exec(sql: string): void;
   prepare(sql: string): { all(...params: unknown[]): unknown[] };
+  close?(): void;
 };
 
 let localDb: SqliteDb | null = null;
+let localDbPath: string | null = null;
 
 function getLocalDb(): SqliteDb {
-  if (localDb) return localDb;
   /* eslint-disable @typescript-eslint/no-require-imports */
   const { DatabaseSync } = require("node:sqlite");
   const fs = require("node:fs");
@@ -28,14 +30,22 @@ function getLocalDb(): SqliteDb {
   /* eslint-enable @typescript-eslint/no-require-imports */
   const file =
     process.env.D1_LOCAL_PATH ?? path.join(process.cwd(), ".data", "dev.db");
+  if (localDb && localDbPath === file) return localDb;
+  if (localDb && typeof localDb.close === "function") {
+    try {
+      localDb.close();
+    } catch {}
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file) as SqliteDb;
   db.exec("pragma journal_mode = wal");
+  db.exec("pragma busy_timeout = 10000");
   db.exec("pragma foreign_keys = on");
   // schema.sql is `create table if not exists` throughout, so re-applying is a no-op.
   const schema = path.join(process.cwd(), "..", "db", "schema.sql");
   if (fs.existsSync(schema)) db.exec(fs.readFileSync(schema, "utf8"));
   localDb = db;
+  localDbPath = file;
   return db;
 }
 
@@ -46,32 +56,32 @@ function bindable(v: unknown): unknown {
   return v;
 }
 
-function endpoint(): string {
-  if (!ACCOUNT || !DB || !TOKEN)
-    throw new Error("set CF_ACCOUNT_ID, CF_D1_DATABASE_ID, CF_API_TOKEN");
-  return `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/d1/database/${DB}/query`;
+function restEndpoint(): string {
+  const acct = cfAccount();
+  const db = cfDb();
+  const tok = cfToken();
+  if (!acct || !db || !tok)
+    throw new Error("set D1_GATEWAY_URL/D1_GATEWAY_TOKEN or CF_ACCOUNT_ID, CF_D1_DATABASE_ID, CF_API_TOKEN");
+  return `https://api.cloudflare.com/client/v4/accounts/${acct}/d1/database/${db}/query`;
 }
 
-export async function d1Query<T = Record<string, unknown>>(
-  sql: string,
-  params: unknown[] = [],
-): Promise<T[]> {
-  if (useLocal) {
-    const db = getLocalDb();
-    return db.prepare(sql).all(...params.map(bindable)) as T[];
-  }
-  const isRead = /^\s*select\b/i.test(sql);
-  const delaysMs = isRead ? [200, 500] : [];
+async function postWithRetry(
+  url: string,
+  token: string,
+  payload: unknown,
+  isRead: boolean,
+): Promise<Response> {
+  const delaysMs = isRead ? [150, 400] : [];
   let r: Response | null = null;
   for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
     try {
-      r = await fetch(endpoint(), {
+      r = await fetch(url, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TOKEN}`,
+          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ sql, params }),
+        body: JSON.stringify(payload),
         cache: "no-store",
         signal: AbortSignal.timeout(15_000),
       });
@@ -94,6 +104,34 @@ export async function d1Query<T = Record<string, unknown>>(
     }
   }
   if (!r) throw new Error("D1 request failed without response");
+  return r;
+}
+
+export async function d1Query<T = Record<string, unknown>>(
+  sql: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  if (useLocalMode()) {
+    const db = getLocalDb();
+    return db.prepare(sql).all(...params.map(bindable)) as T[];
+  }
+  const isRead = /^\s*(select|with)\b/i.test(sql);
+  const gwUrl = gatewayUrl();
+  const gwTok = gatewayToken();
+  if (gwUrl && gwTok) {
+    const r = await postWithRetry(`${gwUrl}/query`, gwTok, { sql, params }, isRead);
+    if (!r.ok) {
+      const errText = await r.text().catch(() => "");
+      throw new Error(`D1 Gateway HTTP ${r.status}: ${errText.slice(0, 200)}`);
+    }
+    const body = await r.json();
+    if (!body?.success) {
+      throw new Error("D1 Gateway error: " + JSON.stringify(body?.error ?? body));
+    }
+    return (body.results ?? []) as T[];
+  }
+
+  const r = await postWithRetry(restEndpoint(), cfToken(), { sql, params }, isRead);
   if (!r.ok) {
     const errText = await r.text().catch(() => "");
     throw new Error(`D1 HTTP ${r.status}: ${errText.slice(0, 200)}`);
@@ -104,6 +142,50 @@ export async function d1Query<T = Record<string, unknown>>(
     throw new Error("D1 error: " + JSON.stringify(body?.errors ?? body));
   }
   return (firstResult.results ?? []) as T[];
+}
+
+export interface BatchStatement {
+  sql: string;
+  params?: unknown[];
+}
+
+/** Execute multiple SQL statements in one D1 Worker batch HTTP hop when available. */
+export async function d1Batch<T = Record<string, unknown>>(
+  statements: BatchStatement[],
+): Promise<T[][]> {
+  if (statements.length === 0) return [];
+  if (useLocalMode()) {
+    const db = getLocalDb();
+    return statements.map(
+      (s) => db.prepare(s.sql).all(...(s.params ?? []).map(bindable)) as T[],
+    );
+  }
+  const gwUrl = gatewayUrl();
+  const gwTok = gatewayToken();
+  const allReads = statements.every((s) => /^\s*(select|with)\b/i.test(s.sql));
+  if (gwUrl && gwTok) {
+    const out: T[][] = [];
+    for (let i = 0; i < statements.length; i += 40) {
+      const chunk = statements.slice(i, i + 40);
+      const r = await postWithRetry(
+        `${gwUrl}/batch`,
+        gwTok,
+        { statements: chunk },
+        allReads,
+      );
+      if (!r.ok) {
+        const errText = await r.text().catch(() => "");
+        throw new Error(`D1 Gateway batch HTTP ${r.status}: ${errText.slice(0, 200)}`);
+      }
+      const body = await r.json();
+      if (!body?.success || !Array.isArray(body.results)) {
+        throw new Error("D1 Gateway batch error: " + JSON.stringify(body?.error ?? body));
+      }
+      out.push(...(body.results as T[][]));
+    }
+    return out;
+  }
+  return Promise.all(statements.map((s) => d1Query<T>(s.sql, s.params ?? [])));
 }
 
 export async function d1First<T = Record<string, unknown>>(

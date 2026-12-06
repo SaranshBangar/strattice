@@ -5,17 +5,120 @@ re-submitting the same logical order (on retry/restart) is rejected by the DB.
 Risk state (daily P&L, trade count, open exposure) is rebuilt from here on startup,
 so a crash/restart never loses safety accounting.
 """
+import collections
 import json
+import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-from . import config
+from . import config, tenant
 
-_lock = threading.Lock()  # ponytail: one global lock, fine for single-process loop
+_lock = threading.Lock()  # single-process lock when tenant ContextVar is unset
 _conn_obj: sqlite3.Connection | None = None
 
 SIGNALS_RETENTION_DAYS = 30  # signals is a decision log (mostly HOLD); prune it, it never affects money
+
+
+class _TenantPool:
+    """Thread-safe bounded LRU pool of SQLite connections keyed by user DB path.
+    Keeps open file descriptors bounded even with 1,500+ concurrent user engines."""
+
+    def __init__(self, max_open: int | None = None):
+        env_cap = int(os.getenv("SQLITE_POOL_SIZE", "64"))
+        self.max_open = max(8, max_open if max_open is not None else env_cap)
+        self._guard = threading.Lock()
+        self._entries: collections.OrderedDict[str, list] = collections.OrderedDict()
+
+    @contextmanager
+    def tx(self, path: Path):
+        key = str(path.resolve())
+        with self._guard:
+            entry = self._entries.get(key)
+            if entry is None:
+                while len(self._entries) >= self.max_open:
+                    evicted = False
+                    for old_k, old_entry in list(self._entries.items()):
+                        old_lock, old_conn = old_entry
+                        if old_lock.acquire(blocking=False):
+                            try:
+                                if old_conn is not None:
+                                    try:
+                                        old_conn.close()
+                                    except Exception:
+                                        pass
+                                del self._entries[old_k]
+                                evicted = True
+                                break
+                            finally:
+                                old_lock.release()
+                    if not evicted:
+                        break
+                entry = [threading.RLock(), None]
+                self._entries[key] = entry
+            else:
+                self._entries.move_to_end(key)
+            lock = entry[0]
+
+        with lock:
+            with self._guard:
+                conn = entry[1]
+                if conn is None:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                    conn.execute("PRAGMA busy_timeout=15000")
+                    entry[1] = conn
+            with conn:
+                yield conn
+
+    def close(self, path: Path) -> None:
+        key = str(path.resolve())
+        with self._guard:
+            entry = self._entries.get(key)
+            if entry is None:
+                return
+            lock = entry[0]
+        with lock:
+            with self._guard:
+                entry = self._entries.pop(key, None)
+                if entry and entry[1] is not None:
+                    try:
+                        entry[1].close()
+                    except Exception:
+                        pass
+
+    def close_all(self) -> None:
+        with self._guard:
+            keys = list(self._entries.keys())
+        for k in keys:
+            self.close(Path(k))
+
+    def open_count(self) -> int:
+        with self._guard:
+            return sum(1 for entry in self._entries.values() if entry[1] is not None)
+
+
+_tenant_pool = _TenantPool()
+
+
+def close_tenant_db(path: Path) -> None:
+    _tenant_pool.close(path)
+
+
+@contextmanager
+def _tx():
+    ctx = tenant.current()
+    if ctx is not None:
+        with _tenant_pool.tx(ctx.db_path) as c:
+            yield c
+        return
+    with _lock, _conn() as c:
+        yield c
 
 
 def _conn() -> sqlite3.Connection:
@@ -44,7 +147,7 @@ def integrity_check() -> str | None:
     audit DB means positions/risk accounting can't be trusted - the engine must refuse
     to trade on it (restore data/backups/, or investigate) rather than guess."""
     try:
-        with _lock, _conn() as c:
+        with _tx() as c:
             row = c.execute("PRAGMA quick_check").fetchone()
         verdict = str(row[0]) if row else "no result"
         return None if verdict == "ok" else verdict
@@ -62,16 +165,17 @@ def backup_db(keep: int = BACKUP_KEEP) -> "str | None":
     written, or None if today's backup already exists / on any failure (backup is
     best-effort and must never break trading)."""
     try:
-        bdir = config.DB_PATH.parent / "backups"
+        dbp = config.db_path()
+        bdir = dbp.parent / "backups"
         bdir.mkdir(parents=True, exist_ok=True)
         day = datetime.now(timezone.utc).strftime("%Y%m%d")
         dest = bdir / f"bot-{day}.db"
         if dest.exists():
             return None
-        with _lock:
+        with _tx() as c:
             out = sqlite3.connect(dest)
             try:
-                _conn().backup(out)
+                c.backup(out)
             finally:
                 out.close()
         try:  # least-privilege: backups hold the same trade history as the live DB
@@ -91,7 +195,7 @@ def backup_db(keep: int = BACKUP_KEEP) -> "str | None":
 
 
 def init() -> None:
-    with _lock, _conn() as c:
+    with _tx() as c:
         c.executescript(
             """
             CREATE TABLE IF NOT EXISTS signals (
@@ -160,7 +264,7 @@ def prune_signals(keep_days: int = SIGNALS_RETENTION_DAYS) -> None:
     HOLD) - it never affects money or risk accounting, only orders/positions do. Called
     once per engine start so the table doesn't grow forever."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat()
-    with _lock, _conn() as c:
+    with _tx() as c:
         c.execute("DELETE FROM signals WHERE ts < ?", (cutoff,))
 
 
@@ -169,7 +273,7 @@ def _now() -> str:
 
 
 def log_signal(strategy: str, market: str, action: str, price, meta: dict | None = None) -> None:
-    with _lock, _conn() as c:
+    with _tx() as c:
         c.execute(
             "INSERT INTO signals(ts,strategy,market,action,price,meta) VALUES(?,?,?,?,?,?)",
             (_now(), strategy, market, action, price, json.dumps(meta or {})),
@@ -177,7 +281,7 @@ def log_signal(strategy: str, market: str, action: str, price, meta: dict | None
 
 
 def order_exists(client_order_id: str) -> bool:
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute(
             "SELECT 1 FROM orders WHERE client_order_id=?", (client_order_id,)
         ).fetchone()
@@ -187,7 +291,7 @@ def order_exists(client_order_id: str) -> bool:
 def order_status_of(client_order_id: str) -> str | None:
     """The recorded status for a coid, or None if never logged. Lets the executor treat
     an 'error' row (outcome unknown) differently from a real placed/dry_run duplicate."""
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute(
             "SELECT status FROM orders WHERE client_order_id=?", (client_order_id,)
         ).fetchone()
@@ -196,7 +300,7 @@ def order_status_of(client_order_id: str) -> str | None:
 
 def log_order(o: dict) -> bool:
     """Insert an order row. Returns False if the client_order_id already exists (idempotent skip)."""
-    with _lock, _conn() as c:
+    with _tx() as c:
         try:
             ts = _now()
             c.execute(
@@ -220,7 +324,7 @@ def orders_with_status(status: str, days: int = 3) -> list[sqlite3.Row]:
     """Orders in a given status within the last `days` (UTC). Feeds the boot
     reconciliation pass (status='error' = outcome unknown, worth asking the exchange)."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    with _lock, _conn() as c:
+    with _tx() as c:
         return c.execute(
             "SELECT * FROM orders WHERE status=? AND ts >= ? ORDER BY id",
             (status, cutoff),
@@ -243,12 +347,12 @@ def heal_order(client_order_id: str, *, status: str, qty: float | None = None,
         sets.append("response=?")
         vals.append(json.dumps(response))
     vals.append(client_order_id)
-    with _lock, _conn() as c:
+    with _tx() as c:
         c.execute(f"UPDATE orders SET {', '.join(sets)} WHERE client_order_id=?", vals)
 
 
 def get_position(strategy: str, market: str) -> tuple[float, float]:
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute(
             "SELECT qty,avg_price FROM positions WHERE strategy=? AND market=?",
             (strategy, market),
@@ -258,7 +362,7 @@ def get_position(strategy: str, market: str) -> tuple[float, float]:
 
 def set_position(strategy: str, market: str, qty: float, avg_price: float,
                  peak_price: float = 0.0, entry_ts: int = 0) -> None:
-    with _lock, _conn() as c:
+    with _tx() as c:
         c.execute(
             """INSERT INTO positions(strategy,market,qty,avg_price,peak_price,entry_ts)
                VALUES(?,?,?,?,?,?)
@@ -271,7 +375,7 @@ def set_position(strategy: str, market: str, qty: float, avg_price: float,
 
 def get_meta(strategy: str, market: str) -> tuple[float, int]:
     """(peak_price, entry_ts) for the open position; (0.0, 0) if none."""
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute(
             "SELECT peak_price,entry_ts FROM positions WHERE strategy=? AND market=?",
             (strategy, market),
@@ -281,7 +385,7 @@ def get_meta(strategy: str, market: str) -> tuple[float, int]:
 
 def update_peak(strategy: str, market: str, price: float) -> None:
     """Raise the running high-water mark for an open long (feeds the chandelier stop)."""
-    with _lock, _conn() as c:
+    with _tx() as c:
         c.execute(
             "UPDATE positions SET peak_price=MAX(peak_price,?) WHERE strategy=? AND market=? AND qty>0",
             (price, strategy, market),
@@ -289,14 +393,14 @@ def update_peak(strategy: str, market: str, price: float) -> None:
 
 
 def _mode_dry_run() -> int:
-    return 0 if config.LIVE else 1
+    return 0 if config.is_live() else 1
 
 
 def today_stats() -> dict:
     """Risk accounting for the current UTC day, rebuilt from the orders/positions tables."""
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     mode = _mode_dry_run()
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute(
             """SELECT COUNT(*) AS n, COALESCE(SUM(realized_pnl),0) AS pnl,
                       COALESCE(SUM(tds),0) AS tds,
@@ -319,7 +423,7 @@ def consecutive_losses(days: int = 90) -> int:
     max_consecutive_losses_halt breaker."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     mode = _mode_dry_run()
-    with _lock, _conn() as c:
+    with _tx() as c:
         rows = c.execute(
             """SELECT realized_pnl FROM orders
                WHERE status IN ('placed','dry_run') AND dry_run=? AND side='sell' AND ts >= ?
@@ -338,7 +442,7 @@ def consecutive_losses(days: int = 90) -> int:
 def strategy_realized(strategy: str) -> float:
     """All-time realized P&L for ONE strategy (its sleeve equity delta)."""
     mode = _mode_dry_run()
-    with _lock, _conn() as c:
+    with _tx() as c:
         return c.execute(
             "SELECT COALESCE(SUM(realized_pnl),0) AS pnl FROM orders "
             "WHERE status IN ('placed','dry_run') AND dry_run=? AND strategy=?",
@@ -351,7 +455,7 @@ def bump_sleeve_peak(strategy: str, value: float) -> float:
     key sleeve_peak:<strategy>). Returns the resulting peak. Restart-durable, so a
     sleeve's drawdown is measured from its best-ever realized equity."""
     key = f"sleeve_peak:{strategy}"
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         peak = float(row["value"]) if row else 0.0
         if value > peak:
@@ -368,14 +472,14 @@ def get_cooldown_until(strategy: str, market: str) -> int:
     """Candle-ts (ms) until which new entries for this sleeve are blocked (re-entry
     cooldown after a stop-out). 0 = no cooldown recorded."""
     key = f"cooldown_until:{strategy}:{market}"
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
     return int(row["value"]) if row else 0
 
 
 def set_cooldown_until(strategy: str, market: str, until_ts: int) -> None:
     key = f"cooldown_until:{strategy}:{market}"
-    with _lock, _conn() as c:
+    with _tx() as c:
         c.execute(
             "INSERT INTO meta(key,value) VALUES(?,?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -386,7 +490,7 @@ def set_cooldown_until(strategy: str, market: str, until_ts: int) -> None:
 def total_realized(dry_run: bool | None = None) -> float:
     """All-time realized P&L (placed/dry_run), isolated per mode when dry_run is None."""
     mode = _mode_dry_run() if dry_run is None else (1 if dry_run else 0)
-    with _lock, _conn() as c:
+    with _tx() as c:
         return c.execute(
             "SELECT COALESCE(SUM(realized_pnl),0) AS pnl FROM orders "
             "WHERE status IN ('placed','dry_run') AND dry_run=?",
@@ -397,7 +501,7 @@ def total_realized(dry_run: bool | None = None) -> float:
 def total_tds(dry_run: bool | None = None) -> float:
     """All-time TDS cash drag (placed/dry_run), isolated per mode."""
     mode = _mode_dry_run() if dry_run is None else (1 if dry_run else 0)
-    with _lock, _conn() as c:
+    with _tx() as c:
         return c.execute(
             "SELECT COALESCE(SUM(tds),0) AS tds FROM orders "
             "WHERE status IN ('placed','dry_run') AND dry_run=?",
@@ -408,7 +512,7 @@ def total_tds(dry_run: bool | None = None) -> float:
 def equity_peak() -> float:
     """Persisted all-time high-water-mark of equity (quote currency). 0.0 if never
     recorded yet - the first bump_equity_peak() bootstraps it."""
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute("SELECT value FROM meta WHERE key='equity_peak'").fetchone()
     return float(row["value"]) if row else 0.0
 
@@ -417,7 +521,7 @@ def bump_equity_peak(equity: float) -> float:
     """Raise the stored equity high-water-mark to `equity` if it's a new high; return the
     resulting peak. Monotonic and restart-durable, so drawdown is always measured from the
     best equity the account has ever reached - not just this session's."""
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute("SELECT value FROM meta WHERE key='equity_peak'").fetchone()
         peak = float(row["value"]) if row else 0.0
         if equity > peak:
@@ -432,7 +536,7 @@ def bump_equity_peak(equity: float) -> float:
 
 def position_held_by_other(strategy: str, market: str) -> bool:
     """True if a DIFFERENT strategy holds a nonzero position in this market (no-dup-asset rule)."""
-    with _lock, _conn() as c:
+    with _tx() as c:
         row = c.execute(
             "SELECT 1 FROM positions WHERE market=? AND strategy!=? AND qty!=0 LIMIT 1",
             (market, strategy),
@@ -441,5 +545,5 @@ def position_held_by_other(strategy: str, market: str) -> bool:
 
 
 def open_positions() -> list[sqlite3.Row]:
-    with _lock, _conn() as c:
+    with _tx() as c:
         return c.execute("SELECT * FROM positions WHERE qty != 0").fetchall()
