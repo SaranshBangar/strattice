@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
-import { GLOSSARY, type GlossaryKey } from "@/lib/glossary";
+import Link from "next/link";
+import { GLOSSARY_BY_KEY, type GlossaryKey } from "@/lib/glossary";
 
 /**
- * Glossary word with a CSS-only definition tooltip. Server-safe (no JS):
- * shows on hover and on keyboard focus via the tabbable trigger, styles in
- * globals.css (.tip-wrap / .tip / .term).
- *
- *   <Term k="drawdown">drawdown</Term>
+ * Interactive glossary term link with a hover/focus overview popover.
+ * Clicking opens its deep-dive card in /strategies#learn-<slug>.
+ * Never nest <Term> inside an interactive <button> or <a>.
  */
 export function Term({
   k,
@@ -15,16 +14,23 @@ export function Term({
 }: {
   k: GlossaryKey;
   children: ReactNode;
-  // Right-align the tooltip when the term sits near the viewport's right edge.
   flip?: boolean;
 }) {
+  const entry = GLOSSARY_BY_KEY[k];
   return (
-    <span className="tip-wrap">
-      <span tabIndex={0} className="term focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+    <span className="tip-wrap tip-term">
+      <Link
+        href={`/strategies#learn-${entry.slug}`}
+        className="term focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
         {children}
-      </span>
+      </Link>
       <span role="tooltip" className={`tip${flip ? " tip-left" : ""}`}>
-        {GLOSSARY[k]}
+        <span className="mb-0.5 block font-semibold text-fg">{entry.term}</span>
+        <span>{entry.summary}</span>
+        <span className="mt-1 block text-[10px] text-accent">
+          Click to open in glossary →
+        </span>
       </span>
     </span>
   );

@@ -41,6 +41,7 @@ import {
 import { CoinLogo } from "@/components/CoinLogo";
 import { StrategyPreview } from "@/components/StrategyPreview";
 import { BestStrategyFinder } from "@/components/BestStrategyFinder";
+import { GlossaryText } from "@/components/GlossaryText";
 import { isFreeStarterTemplate } from "@/lib/pricing";
 import { StrategyAutoPick } from "@/components/StrategyAutoPick";
 import { useToast } from "@/components/Toast";
@@ -558,7 +559,7 @@ export function StrategyManager({
                 Enters when
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-dim">
-                {meta.entry}
+                <GlossaryText text={meta.entry} />
               </p>
             </div>
             <div>
@@ -566,7 +567,7 @@ export function StrategyManager({
                 Exits via
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-dim">
-                {meta.exit}
+                <GlossaryText text={meta.exit} />
               </p>
               <dl className="mt-2 rounded-md bg-inset px-3 py-1">
                 {exitRows.map(([k, v]) => (
@@ -629,11 +630,12 @@ export function StrategyManager({
               <div className="mt-2 space-y-2">
                 {meta.explain.map((p, i) => (
                   <p key={i} className="text-xs leading-relaxed text-dim">
-                    {p}
+                    <GlossaryText text={p} />
                   </p>
                 ))}
                 <p className="text-xs leading-relaxed text-muted">
-                  <span className="text-faint">Style:</span> {meta.style}
+                  <span className="text-faint">Style:</span>{" "}
+                  <GlossaryText text={meta.style} />
                 </p>
               </div>
             </details>

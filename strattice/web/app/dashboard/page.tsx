@@ -29,6 +29,7 @@ import { CoinLogo } from "@/components/CoinLogo";
 import { fmt, money, shortTs, tsMs, xFractions } from "@/lib/dashboard-format";
 import { EXCHANGE_META } from "@/lib/exchanges";
 import { statWindow, windowSinceISO } from "@/lib/stat-window";
+import { Term } from "@/components/Term";
 
 export const dynamic = "force-dynamic";
 
@@ -389,14 +390,20 @@ export default async function DashboardPage() {
       </div>
       <p className="font-mono text-[11px] leading-relaxed text-faint">
         P&amp;L is net of exchange fees and GST.{" "}
-        {creds.exchange === "coindcx"
-          ? "TDS (1% on every sell) is a cash withholding tracked separately, not a cost inside P&L. "
-          : "Binance withholds no TDS on spot trades - VDA tax is still yours to file. "}
-        Win rate counts closed sells only. Book equity is the engine&apos;s
-        ledger ({inr(creds.exchange === "binance" ? 100 : 1000)} paper base +
-        realized P&amp;L, minus positions currently deployed), not your{" "}
-        {exMeta.label} wallet balance - check the exchange for actual funds.
-        Add Unrealized P&amp;L to see full net worth.
+        {creds.exchange === "coindcx" ? (
+          <>
+            <Term k="TDS">TDS</Term> (1% on every sell) is a cash withholding
+            tracked separately, not a cost inside P&amp;L.{" "}
+          </>
+        ) : (
+          "Binance withholds no TDS on spot trades - VDA tax is still yours to file. "
+        )}
+        <Term k="win rate">Win rate</Term> counts closed sells only. Book{" "}
+        <Term k="equity">equity</Term> is the engine&apos;s ledger (
+        {inr(creds.exchange === "binance" ? 100 : 1000)} paper base + realized
+        P&amp;L, minus positions currently deployed), not your {exMeta.label}{" "}
+        wallet balance - check the exchange for actual funds. Add Unrealized
+        P&amp;L to see full net worth.
       </p>
 
       {/* Pro-view technical strip - hidden until "Pro view" is toggled on. */}

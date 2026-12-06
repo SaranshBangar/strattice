@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/session";
 
@@ -11,6 +12,7 @@ import { NotificationSettings } from "@/components/NotificationSettings";
 import { CurrencySettings } from "@/components/CurrencySettings";
 import { TradingPermissions } from "@/components/TradingPermissions";
 import { AccountActions } from "@/components/AccountActions";
+import { LearningModeToggle } from "@/components/LearningModeProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +51,26 @@ export default async function SettingsPage() {
         {/* The dashboard timeline picker moved to the dashboard itself, next to the
             stat cards it controls. */}
         <TradingPermissions initial={allowShorting} />
+
+        <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
+          <div>
+            <h2 className="font-display text-sm font-semibold tracking-tight text-fg">
+              Crypto &amp; indicator learning hints
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Show dotted hover definitions on trading terms across pages, linking
+              to full examples in the{" "}
+              <Link
+                href="/strategies#learn"
+                className="text-accent underline-offset-2 hover:underline"
+              >
+                Strategies glossary
+              </Link>
+              .
+            </p>
+          </div>
+          <LearningModeToggle />
+        </section>
 
         <AccountActions />
       </div>

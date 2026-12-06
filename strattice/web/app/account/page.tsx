@@ -14,6 +14,7 @@ import { TourButton } from "@/components/TourButton";
 import { GUARDRAILS } from "@/lib/risk";
 import { EXCHANGE_META } from "@/lib/exchanges";
 import { isPricingEnforced, isProTier } from "@/lib/pricing";
+import { GlossaryText } from "@/components/GlossaryText";
 
 export const dynamic = "force-dynamic";
 
@@ -164,7 +165,9 @@ export default async function AccountPage() {
                   <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-faint">
                     {k}
                   </dt>
-                  <dd className="mt-1 text-xs leading-relaxed text-dim">{v}</dd>
+                  <dd className="mt-1 text-xs leading-relaxed text-dim">
+                    <GlossaryText text={v} />
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -188,7 +191,9 @@ export default async function AccountPage() {
                   <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-faint">
                     {k}
                   </dt>
-                  <dd className="mt-1 text-xs leading-relaxed text-dim">{v}</dd>
+                  <dd className="mt-1 text-xs leading-relaxed text-dim">
+                    <GlossaryText text={v} />
+                  </dd>
                 </div>
               ))}
             </dl>
