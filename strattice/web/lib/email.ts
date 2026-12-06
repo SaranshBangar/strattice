@@ -20,10 +20,13 @@ import {
   escHtml,
   renderAdminEmailHtml,
   renderAdminEmailText,
+  renderWeeklyDigestHtml,
+  renderWeeklyDigestText,
   sanitizeEmailHeader,
   validateWebhookUrl,
   type AdminEmailContent,
   type EmailProvider,
+  type WeeklyDigestPayload,
 } from "./email-admin";
 
 export function appUrl() {
@@ -711,6 +714,38 @@ export async function sendAdminTestEmail(
   return {
     ok: res.delivered === 1 && res.failed === 0,
     provider: res.provider,
+    error: res.errors[0],
+  };
+}
+
+export async function sendWeeklyFounderDigestEmail(
+  to: string,
+  digest: WeeklyDigestPayload,
+): Promise<{ ok: boolean; provider: EmailProvider; error?: string }> {
+  const cfg = await getEffectiveEmailConfig();
+  if (!cfg.configured) {
+    return {
+      ok: false,
+      provider: cfg.provider,
+      error: "Email service is not configured.",
+    };
+  }
+  const origin = appUrl();
+  const subject = `${BRAND} Weekly Digest (${digest.windowLabel}): +${digest.newUsers7d} users, +${digest.newPaying7d} paying`;
+  const res = await deliverBatchWithConfig(
+    [
+      {
+        to,
+        subject,
+        html: renderWeeklyDigestHtml(digest, origin),
+        text: renderWeeklyDigestText(digest, origin),
+      },
+    ],
+    cfg,
+  );
+  return {
+    ok: res.delivered === 1 && res.failed === 0,
+    provider: cfg.provider,
     error: res.errors[0],
   };
 }

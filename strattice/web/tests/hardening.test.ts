@@ -5,6 +5,8 @@ import { verifyWebhook } from "../lib/cashfree-webhook";
 import {
   escapeLike,
   renderAdminEmailHtml,
+  renderWeeklyDigestHtml,
+  renderWeeklyDigestText,
   sanitizeEmailHeader,
   validateAdminEmailContent,
   validateWebhookUrl,
@@ -186,5 +188,44 @@ describe("New Year pricing & soft-preview rollout", async () => {
 
     expect(isProTier("free")).toBe(false);
     expect(isProTier("pro")).toBe(true);
+  });
+});
+
+describe("weekly founder digest rendering", () => {
+  it("escapes untrusted signup fields and avoids em-dashes", () => {
+    const payload = {
+      windowLabel: "2026-11-29 to 2026-12-06",
+      totalUsers: 42,
+      newUsers7d: 7,
+      prevUsers7d: 5,
+      totalPaying: 3,
+      newPaying7d: 2,
+      totalActivePro: 10,
+      totalLinked: 18,
+      activeBots: 12,
+      liveBots: 3,
+      practiceBots: 9,
+      trades7d: 84,
+      liveTrades7d: 14,
+      paperTrades7d: 70,
+      activeTraders7d: 9,
+      topTemplates: [{ template: "bb_breakout", count: 8 }],
+      recentSignups: [
+        {
+          email: "trader@example.com",
+          name: "<script>alert(1)</script>",
+          joinedIso: "2026-12-05",
+        },
+      ],
+    };
+    const html = renderWeeklyDigestHtml(payload, "https://www.strattice.in");
+    const text = renderWeeklyDigestText(payload, "https://www.strattice.in");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("+2 vs prev 7d");
+    expect(html).not.toContain("\u2014");
+    expect(text).toContain("New Users (7d): 7 (+2 vs prev 7d)");
+    expect(text).toContain("New Paying Users (7d): 2");
+    expect(text).not.toContain("\u2014");
   });
 });

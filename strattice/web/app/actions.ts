@@ -38,6 +38,7 @@ import {
   isValidEmailAddress,
   sendAdminEmailBatch,
   sendAdminTestEmail,
+  sendWeeklyFounderDigestEmail,
   type RedactedEmailOverview,
 } from "@/lib/email";
 import {
@@ -960,5 +961,37 @@ export async function adminSendDirectEmailAction(
     email: contact.email,
     provider: res.provider,
     error: res.errors[0],
+  };
+}
+
+export async function adminSendWeeklyDigestNowAction(): Promise<{
+  ok: boolean;
+  to: string;
+  newUsers7d: number;
+  newPaying7d: number;
+  provider: EmailProvider;
+  error?: string;
+}> {
+  const admin = await requireAdmin();
+  const digest = await q.getWeeklyFounderDigest();
+  const res = await sendWeeklyFounderDigestEmail(admin.email, digest);
+  const subject = `Strattice Weekly Digest (${digest.windowLabel}): +${digest.newUsers7d} users, +${digest.newPaying7d} paying`;
+  await q.logAdminEmailSend({
+    kind: "digest:weekly",
+    subject,
+    recipientCount: 1,
+    deliveredCount: res.ok ? 1 : 0,
+    failedCount: res.ok ? 0 : 1,
+    provider: res.provider,
+    sentBy: admin.email,
+  });
+  revalidatePath("/admin");
+  return {
+    ok: res.ok,
+    to: admin.email,
+    newUsers7d: digest.newUsers7d,
+    newPaying7d: digest.newPaying7d,
+    provider: res.provider,
+    error: res.error,
   };
 }

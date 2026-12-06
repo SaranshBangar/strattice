@@ -15,8 +15,6 @@ import { AdminUserRow } from "@/components/AdminUserRow";
 import { SupervisorControls } from "@/components/SupervisorControls";
 import { AdminTabs } from "@/components/AdminTabs";
 import { AdminEmailService } from "@/components/AdminEmailService";
-import { AdminFoundingProCard } from "@/components/AdminFoundingProCard";
-import { FOUNDING_PRO_UNTIL_UNIX } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -39,14 +37,13 @@ export default async function AdminPage({
     : 1;
   const serverNow = Date.now();
 
-  const [stats, list, supervisor, emailOverview, emailLogs, founding] =
+  const [stats, list, supervisor, emailOverview, emailLogs] =
     await Promise.all([
       q.adminStats(),
       q.listUsersAdmin(search, page, 20),
       q.getSupervisorStatus(),
       getRedactedEmailOverview(),
       q.listAdminEmailLogs(15),
-      q.getFoundingProSummary(FOUNDING_PRO_UNTIL_UNIX),
     ]);
 
   const mrr = Object.entries(stats.byTier).reduce(
@@ -70,12 +67,6 @@ export default async function AdminPage({
 
   const overviewContent = (
     <div className="space-y-6">
-      <AdminFoundingProCard
-        totalUsers={founding.totalUsers}
-        proUsers={founding.proUsers}
-        eligibleToGrant={founding.eligibleToGrant}
-      />
-
       <SupervisorControls status={supervisor} serverNow={serverNow} />
 
       <section className="card">

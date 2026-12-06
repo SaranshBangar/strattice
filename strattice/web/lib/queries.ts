@@ -10,7 +10,11 @@ import {
   marketFor,
   type Exchange,
 } from "./exchanges";
-import { escapeLike, type AdminEmailFilter } from "./email-admin";
+import {
+  escapeLike,
+  type AdminEmailFilter,
+  type WeeklyDigestPayload,
+} from "./email-admin";
 
 // ---------- subscription / tier ----------
 export interface SubRow {
@@ -1595,5 +1599,120 @@ export async function grantFoundingProToExistingUsers(
   return {
     granted: before.eligibleToGrant,
     totalUsers: before.totalUsers,
+  };
+}
+
+// ---------- weekly Sunday developer digest ----------
+const USER_CREATED_SEC =
+  "(case when typeof(createdAt) = 'text' then cast(strftime('%s', createdAt) as integer) when createdAt > 10000000000 then cast(createdAt / 1000 as integer) else cast(createdAt as integer) end)";
+
+export async function getWeeklyFounderDigest(
+  nowMs = Date.now(),
+): Promise<WeeklyDigestPayload> {
+  const cutoff7dMs = nowMs - 7 * 86_400_000;
+  const cutoff14dMs = nowMs - 14 * 86_400_000;
+  const cutoff7dSec = Math.floor(cutoff7dMs / 1000);
+  const cutoff14dSec = Math.floor(cutoff14dMs / 1000);
+  const cutoff7dSql = new Date(cutoff7dMs)
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+  const cutoff7dDate = new Date(cutoff7dMs).toISOString().slice(0, 10);
+  const endDate = new Date(nowMs).toISOString().slice(0, 10);
+
+  const [
+    userCounts,
+    payingCounts,
+    activeProRow,
+    linkedRow,
+    botRow,
+    tradeRow,
+    topTpls,
+    signups,
+  ] = await Promise.all([
+    d1First<{ total: number; new7d: number; prev7d: number }>(
+      `select
+         count(*) as total,
+         coalesce(sum(case when ${USER_CREATED_SEC} >= ? then 1 else 0 end), 0) as new7d,
+         coalesce(sum(case when ${USER_CREATED_SEC} >= ? and ${USER_CREATED_SEC} < ? then 1 else 0 end), 0) as prev7d
+       from user`,
+      [cutoff7dSec, cutoff14dSec, cutoff7dSec],
+    ),
+    d1First<{ totalPaying: number; newPaying7d: number }>(
+      `select
+         count(*) as totalPaying,
+         coalesce(sum(case when s.updated_at >= ? then 1 else 0 end), 0) as newPaying7d
+       from subscriptions s
+       where ${PAYING}`,
+      [cutoff7dSql],
+    ),
+    d1First<{ n: number }>(
+      `select count(*) as n from subscriptions
+       where lower(tier) != 'free' and status = 'active'
+         and period_end is not null and period_end > ${NOW_S}`,
+    ),
+    d1First<{ n: number }>("select count(*) as n from exchange_credentials"),
+    d1First<{ active: number; live: number; practice: number }>(
+      `select
+         coalesce(sum(case when active = 1 then 1 else 0 end), 0) as active,
+         coalesce(sum(case when active = 1 and live = 1 then 1 else 0 end), 0) as live,
+         coalesce(sum(case when active = 1 and live = 0 then 1 else 0 end), 0) as practice
+       from bot_state`,
+    ),
+    d1First<{
+      total: number;
+      live: number;
+      paper: number;
+      traders: number;
+    }>(
+      `select
+         count(*) as total,
+         coalesce(sum(case when dry_run = 0 then 1 else 0 end), 0) as live,
+         coalesce(sum(case when dry_run = 1 then 1 else 0 end), 0) as paper,
+         count(distinct user_id) as traders
+       from trades
+       where ${EXECUTED} and ts >= ?`,
+      [cutoff7dDate],
+    ),
+    d1Query<{ template: string; n: number }>(
+      `select template, count(*) as n
+       from user_strategies
+       where enabled = 1
+       group by template
+       order by n desc
+       limit 3`,
+    ),
+    d1Query<{ email: string; name: string | null; created_sec: number | null }>(
+      `select email, name, ${USER_CREATED_SEC} as created_sec
+       from user
+       order by created_sec desc
+       limit 5`,
+    ),
+  ]);
+
+  return {
+    windowLabel: `${cutoff7dDate} to ${endDate}`,
+    totalUsers: userCounts?.total ?? 0,
+    newUsers7d: userCounts?.new7d ?? 0,
+    prevUsers7d: userCounts?.prev7d ?? 0,
+    totalPaying: payingCounts?.totalPaying ?? 0,
+    newPaying7d: payingCounts?.newPaying7d ?? 0,
+    totalActivePro: activeProRow?.n ?? 0,
+    totalLinked: linkedRow?.n ?? 0,
+    activeBots: botRow?.active ?? 0,
+    liveBots: botRow?.live ?? 0,
+    practiceBots: botRow?.practice ?? 0,
+    trades7d: tradeRow?.total ?? 0,
+    liveTrades7d: tradeRow?.live ?? 0,
+    paperTrades7d: tradeRow?.paper ?? 0,
+    activeTraders7d: tradeRow?.traders ?? 0,
+    topTemplates: topTpls.map((t) => ({ template: t.template, count: t.n })),
+    recentSignups: signups.map((u) => ({
+      email: u.email,
+      name: u.name,
+      joinedIso: u.created_sec
+        ? new Date(u.created_sec * 1000).toISOString().slice(0, 10)
+        : "unknown",
+    })),
   };
 }

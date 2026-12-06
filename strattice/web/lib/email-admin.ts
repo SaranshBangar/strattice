@@ -55,6 +55,20 @@ export interface PredefinedEmailTemplate {
 
 export const STRATTICE_EMAIL_TEMPLATES: PredefinedEmailTemplate[] = [
   {
+    id: "founder-return-update",
+    label: "Founder update: back building Strattice",
+    description:
+      "Personal note to all users letting them know you are back from hiatus and focused on shipping Strattice long-term.",
+    kind: "promotional",
+    eyebrow: "FOUNDER NOTE",
+    subject: "I'm back building Strattice, and I'm serious about it",
+    body:
+      "After a quiet hiatus over the last few months, I am back actively building and shipping Strattice every week.\n\nIf you tried Strattice earlier, thank you for sticking around and trusting us with your feedback. I am treating Strattice as a long-term product: simpler plain-English onboarding (Practice Mode first, zero real money at risk until you explicitly switch), CoinDCX and Binance support, permanent static IPs for reliable exchange whitelisting, a custom strategy builder with multi-window backtests, and steady weekly updates.\n\nOver the coming weeks I'll keep tightening strategy quality, execution reliability, and education for traders getting started.\n\nIf there is anything that felt confusing, broken, or missing when you last logged in, hit reply and tell me bluntly. I read every reply myself.",
+    ctaLabel: "See What's New on Strattice",
+    ctaUrl: "/dashboard",
+    footerNote: "Glad to be back building for you. - Saransh, Founder of Strattice",
+  },
+  {
     id: "launch-announcement",
     label: "Grand launch & early access welcome",
     description:
@@ -443,6 +457,148 @@ export function renderAdminEmailHtml(opts: {
             ${BRAND}: automated crypto strategies on CoinDCX and Binance.<br>
             You received this because you have a ${BRAND} account ·
             <a href="${escHtml(cleanOrigin)}/settings" style="color:${GOLD};text-decoration:none;">Notification settings</a>
+          </p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+}
+
+// ---------- weekly Sunday developer digest ----------
+export interface WeeklyDigestPayload {
+  windowLabel: string;
+  totalUsers: number;
+  newUsers7d: number;
+  prevUsers7d: number;
+  totalPaying: number;
+  newPaying7d: number;
+  totalActivePro: number;
+  totalLinked: number;
+  activeBots: number;
+  liveBots: number;
+  practiceBots: number;
+  trades7d: number;
+  liveTrades7d: number;
+  paperTrades7d: number;
+  activeTraders7d: number;
+  topTemplates: { template: string; count: number }[];
+  recentSignups: { email: string; name: string | null; joinedIso: string }[];
+}
+
+function deltaLabel(curr: number, prev: number): string {
+  const diff = curr - prev;
+  if (diff === 0) return "flat vs prev 7d";
+  return `${diff > 0 ? "+" : ""}${diff} vs prev 7d`;
+}
+
+export function renderWeeklyDigestText(
+  digest: WeeklyDigestPayload,
+  origin: string,
+): string {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const tplLines = digest.topTemplates.length
+    ? digest.topTemplates
+        .map((t, i) => `  ${i + 1}. ${t.template} (${t.count} active)`)
+        .join("\n")
+    : "  none";
+  const signupLines = digest.recentSignups.length
+    ? digest.recentSignups
+        .map(
+          (u) =>
+            `  - ${u.email}${u.name ? ` (${u.name})` : ""} [${u.joinedIso}]`,
+        )
+        .join("\n")
+    : "  no new signups yet";
+
+  return (
+    `${BRAND} · Weekly Sunday Developer Digest (${digest.windowLabel})\n\n` +
+    `New Users (7d): ${digest.newUsers7d} (${deltaLabel(digest.newUsers7d, digest.prevUsers7d)}) | Total Users: ${digest.totalUsers}\n` +
+    `New Paying Users (7d): ${digest.newPaying7d} | Total Paying (Cashfree): ${digest.totalPaying} (All active Pro: ${digest.totalActivePro})\n` +
+    `Linked Exchange Accounts: ${digest.totalLinked}\n` +
+    `Active Bots: ${digest.activeBots} (${digest.liveBots} Real Money / ${digest.practiceBots} Practice Mode)\n` +
+    `Trades (7d): ${digest.trades7d} (${digest.liveTrades7d} live / ${digest.paperTrades7d} practice) across ${digest.activeTraders7d} user(s)\n\n` +
+    `Top Active Strategy Templates:\n${tplLines}\n\n` +
+    `Latest Signups:\n${signupLines}\n\n` +
+    `Open Admin Console: ${cleanOrigin}/admin\n`
+  );
+}
+
+export function renderWeeklyDigestHtml(
+  digest: WeeklyDigestPayload,
+  origin: string,
+): string {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const kpiRow = (label: string, value: string, sub?: string) => `
+    <tr>
+      <td style="padding:10px 0;border-bottom:1px solid #232838;color:#828AA0;font-size:13px;vertical-align:top;">${escHtml(label)}</td>
+      <td style="padding:10px 0;border-bottom:1px solid #232838;text-align:right;vertical-align:top;">
+        <div style="color:#E6E9F0;font-size:14px;font-weight:700;">${escHtml(value)}</div>
+        ${sub ? `<div style="margin-top:2px;color:#5A6379;font-size:11px;">${escHtml(sub)}</div>` : ""}
+      </td>
+    </tr>`;
+
+  const topTemplatesHtml = digest.topTemplates.length
+    ? digest.topTemplates
+        .map(
+          (t) =>
+            `<li style="margin:0 0 4px;color:#AEB6C8;font-size:12px;"><code style="color:#E6E9F0;">${escHtml(t.template)}</code> (${t.count} active)</li>`,
+        )
+        .join("")
+    : `<li style="color:#5A6379;font-size:12px;">No enabled strategies yet.</li>`;
+
+  const recentSignupsHtml = digest.recentSignups.length
+    ? digest.recentSignups
+        .map(
+          (u) =>
+            `<li style="margin:0 0 4px;color:#AEB6C8;font-size:12px;">${escHtml(u.email)}${u.name ? ` (${escHtml(u.name)})` : ""} <span style="color:#5A6379;">· ${escHtml(u.joinedIso)}</span></li>`,
+        )
+        .join("")
+    : `<li style="color:#5A6379;font-size:12px;">No signups recorded.</li>`;
+
+  return `<!doctype html>
+<html><body style="margin:0;padding:0;background:#0B0D12;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0B0D12;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="540" cellpadding="0" cellspacing="0"
+        style="max-width:540px;width:100%;background:#131722;border:1px solid #232838;border-radius:14px;
+        font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+        <tr><td style="padding:28px 32px 10px;">
+          <div style="font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:${GOLD};">
+            WEEKLY SUNDAY DIGEST · ${escHtml(digest.windowLabel)}
+          </div>
+          <h1 style="margin:8px 0 6px;font-size:20px;font-weight:600;color:#E6E9F0;">
+            stra<span style="color:${GOLD};">tt</span>ice developer metrics
+          </h1>
+          <p style="margin:0;color:#828AA0;font-size:13px;line-height:1.5;">
+            7-day snapshot of user signups, paid Pro conversions, bot activity, and executed trades.
+          </p>
+        </td></tr>
+        <tr><td style="padding:8px 32px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            ${kpiRow("New users (7d)", `${digest.newUsers7d}`, `${digest.totalUsers} total · ${deltaLabel(digest.newUsers7d, digest.prevUsers7d)}`)}
+            ${kpiRow("New paying users (7d)", `${digest.newPaying7d}`, `${digest.totalPaying} paid via Cashfree · ${digest.totalActivePro} active Pro total`)}
+            ${kpiRow("Linked exchange keys", `${digest.totalLinked}`, "CoinDCX & Binance accounts ready")}
+            ${kpiRow("Active bots", `${digest.activeBots}`, `${digest.liveBots} Real Money · ${digest.practiceBots} Practice Mode`)}
+            ${kpiRow("Trades executed (7d)", `${digest.trades7d}`, `${digest.liveTrades7d} live · ${digest.paperTrades7d} practice · ${digest.activeTraders7d} active trader(s)`)}
+          </table>
+        </td></tr>
+        <tr><td style="padding:4px 32px 16px;">
+          <div style="margin-bottom:6px;font-size:11px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:#828AA0;">
+            Top Enabled Templates
+          </div>
+          <ul style="margin:0 0 14px;padding-left:18px;">${topTemplatesHtml}</ul>
+          <div style="margin-bottom:6px;font-size:11px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:#828AA0;">
+            Latest Signups
+          </div>
+          <ul style="margin:0 0 18px;padding-left:18px;">${recentSignupsHtml}</ul>
+          <a href="${escHtml(cleanOrigin)}/admin"
+            style="display:inline-block;padding:11px 22px;background:${GOLD};color:#0B0D12;
+            text-decoration:none;border-radius:8px;font-size:14px;font-weight:700;">Open Admin Console</a>
+        </td></tr>
+        <tr><td style="padding:16px 32px;border-top:1px solid #232838;">
+          <p style="margin:0;color:#5A6379;font-size:11px;line-height:1.5;">
+            Sent automatically every Sunday by the Strattice Developer Digest service.
           </p>
         </td></tr>
       </table>
