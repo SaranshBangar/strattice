@@ -9,12 +9,14 @@ export const metadata: Metadata = {
 import { isAdmin } from "@/lib/admin";
 import * as q from "@/lib/queries";
 import { getRedactedEmailOverview } from "@/lib/email";
+import { getCouponAdminDashboard } from "@/lib/coupon-queries";
 import { TIERS } from "@/lib/entitlements";
 import { StatCard } from "@/components/StatCard";
 import { AdminUserRow } from "@/components/AdminUserRow";
 import { SupervisorControls } from "@/components/SupervisorControls";
 import { AdminTabs } from "@/components/AdminTabs";
 import { AdminEmailService } from "@/components/AdminEmailService";
+import { AdminCouponService } from "@/components/AdminCouponService";
 
 export const dynamic = "force-dynamic";
 
@@ -37,13 +39,14 @@ export default async function AdminPage({
     : 1;
   const serverNow = Date.now();
 
-  const [stats, list, supervisor, emailOverview, emailLogs] =
+  const [stats, list, supervisor, emailOverview, emailLogs, couponDashboard] =
     await Promise.all([
       q.adminStats(),
       q.listUsersAdmin(search, page, 20),
       q.getSupervisorStatus(),
       getRedactedEmailOverview(),
       q.listAdminEmailLogs(15),
+      getCouponAdminDashboard(),
     ]);
 
   const mrr = Object.entries(stats.byTier).reduce(
@@ -221,7 +224,9 @@ export default async function AdminPage({
 
       <AdminTabs
         emailConfigured={emailOverview.configured}
+        activeCouponsCount={couponDashboard.kpis.activeCoupons}
         overviewContent={overviewContent}
+        couponsContent={<AdminCouponService initialData={couponDashboard} />}
         emailContent={
           <AdminEmailService
             adminEmail={user.email}

@@ -62,36 +62,128 @@ export async function effectiveTier(userId: string): Promise<Tier> {
 }
 
 const CHECKOUTS_DDL = `create table if not exists subscription_checkouts (
-  cashfree_sub_id text primary key,
-  user_id         text not null references user(id) on delete cascade,
-  tier            text not null,
-  status          text not null default 'pending',
-  created_at      text not null default (datetime('now'))
+  cashfree_sub_id     text primary key,
+  user_id             text not null references user(id) on delete cascade,
+  tier                text not null,
+  status              text not null default 'pending',
+  base_amount_inr     integer,
+  discount_inr        integer,
+  expected_amount_inr integer,
+  bonus_days          integer,
+  coupon_id           text,
+  coupon_code         text,
+  referral_id         text,
+  referral_code       text,
+  created_at          text not null default (datetime('now'))
 )`;
 
+const CHECKOUTS_ALTER_DDLS = [
+  "alter table subscription_checkouts add column base_amount_inr integer",
+  "alter table subscription_checkouts add column discount_inr integer",
+  "alter table subscription_checkouts add column expected_amount_inr integer",
+  "alter table subscription_checkouts add column bonus_days integer",
+  "alter table subscription_checkouts add column coupon_id text",
+  "alter table subscription_checkouts add column coupon_code text",
+  "alter table subscription_checkouts add column referral_id text",
+  "alter table subscription_checkouts add column referral_code text",
+];
+
 async function withCheckoutsTable<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (e) {
-    if (!String(e).includes("no such table: subscription_checkouts")) throw e;
-    await d1Query(CHECKOUTS_DDL);
-    return fn();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes("no such table: subscription_checkouts")) {
+        await d1Query(CHECKOUTS_DDL);
+        continue;
+      }
+      if (
+        msg.includes("no such column:") ||
+        msg.includes("has no column named")
+      ) {
+        for (const ddl of CHECKOUTS_ALTER_DDLS) {
+          try {
+            await d1Query(ddl);
+          } catch (e2) {
+            if (!String(e2).includes("duplicate column")) throw e2;
+          }
+        }
+        continue;
+      }
+      throw e;
+    }
   }
+  return fn();
+}
+
+export interface PendingCheckoutPromo {
+  baseAmountInr?: number | null;
+  discountInr?: number | null;
+  expectedAmountInr?: number | null;
+  bonusDays?: number | null;
+  couponId?: string | null;
+  couponCode?: string | null;
+  referralId?: string | null;
+  referralCode?: string | null;
+  status?: string;
+}
+
+export interface CheckoutRow {
+  user_id: string;
+  tier: string;
+  status: string;
+  base_amount_inr: number | null;
+  discount_inr: number | null;
+  expected_amount_inr: number | null;
+  bonus_days: number | null;
+  coupon_id: string | null;
+  coupon_code: string | null;
+  referral_id: string | null;
+  referral_code: string | null;
 }
 
 export async function createPendingSubscription(
   userId: string,
   cashfreeSubId: string,
   tier: string,
+  promo?: PendingCheckoutPromo,
 ) {
   // Store checkout attempts separately so an abandoned upgrade never clobbers the
   // user's active paid subscription row or loses their old cashfree_sub_id.
+  const status = promo?.status ?? "pending";
   await withCheckoutsTable(() =>
     d1Query(
-      `insert into subscription_checkouts(cashfree_sub_id, user_id, tier, status)
-       values (?,?,?, 'pending')
-       on conflict(cashfree_sub_id) do update set status='pending'`,
-      [cashfreeSubId, userId, tier],
+      `insert into subscription_checkouts(
+         cashfree_sub_id, user_id, tier, status,
+         base_amount_inr, discount_inr, expected_amount_inr, bonus_days,
+         coupon_id, coupon_code, referral_id, referral_code
+       )
+       values (?,?,?,?,?,?,?,?,?,?,?,?)
+       on conflict(cashfree_sub_id) do update set
+         status=excluded.status,
+         base_amount_inr=excluded.base_amount_inr,
+         discount_inr=excluded.discount_inr,
+         expected_amount_inr=excluded.expected_amount_inr,
+         bonus_days=excluded.bonus_days,
+         coupon_id=excluded.coupon_id,
+         coupon_code=excluded.coupon_code,
+         referral_id=excluded.referral_id,
+         referral_code=excluded.referral_code`,
+      [
+        cashfreeSubId,
+        userId,
+        tier,
+        status,
+        promo?.baseAmountInr ?? null,
+        promo?.discountInr ?? null,
+        promo?.expectedAmountInr ?? null,
+        promo?.bonusDays ?? null,
+        promo?.couponId ?? null,
+        promo?.couponCode ?? null,
+        promo?.referralId ?? null,
+        promo?.referralCode ?? null,
+      ],
     ),
   );
 }
@@ -110,10 +202,13 @@ export async function markCheckoutStatus(
 
 export async function getCheckoutByCashfreeSub(
   cashfreeSubId: string,
-): Promise<{ user_id: string; tier: string; status: string } | null> {
+): Promise<CheckoutRow | null> {
   return withCheckoutsTable(() =>
-    d1First<{ user_id: string; tier: string; status: string }>(
-      "select user_id, tier, status from subscription_checkouts where cashfree_sub_id = ?",
+    d1First<CheckoutRow>(
+      `select user_id, tier, status,
+              base_amount_inr, discount_inr, expected_amount_inr, bonus_days,
+              coupon_id, coupon_code, referral_id, referral_code
+       from subscription_checkouts where cashfree_sub_id = ?`,
       [cashfreeSubId],
     ),
   );
@@ -375,7 +470,7 @@ export async function activatePrepaidPassFromWebhook(args: {
   orderId: string;
   durationDays: number;
   eventTs: number;
-}) {
+}): Promise<number> {
   const nowSec = Math.floor(Date.now() / 1000);
   const cur = await getSubscription(args.userId);
   const baseSec =
@@ -394,6 +489,43 @@ export async function activatePrepaidPassFromWebhook(args: {
     [args.userId, periodEndUnix, args.eventTs],
   );
   await markCheckoutStatus(args.orderId, "active");
+  return periodEndUnix;
+}
+
+/** Add bonus Pro days to a user's period_end without disturbing an active AutoPay mandate.
+ *  If the user is currently free or expired, activates Pro for `extraDays`. */
+export async function extendProDays(
+  userId: string,
+  extraDays: number,
+): Promise<number> {
+  const safeDays = Math.max(1, Math.min(3650, Math.trunc(extraDays)));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cur = await getSubscription(userId);
+  const currentlyActivePaid =
+    cur != null &&
+    cur.tier !== "free" &&
+    cur.period_end != null &&
+    cur.period_end > nowSec &&
+    (cur.status === "active" ||
+      cur.status === "cancelled" ||
+      cur.status === "past_due");
+  const baseSec = currentlyActivePaid ? cur.period_end! : nowSec;
+  const periodEndUnix = baseSec + safeDays * 86_400;
+  const nextTier = currentlyActivePaid ? cur.tier : "pro";
+  const nextStatus = currentlyActivePaid ? cur.status : "active";
+  const nextSubId = currentlyActivePaid ? cur.cashfree_sub_id : null;
+  await d1Query(
+    `insert into subscriptions(user_id, tier, status, cashfree_sub_id, period_end, updated_at)
+     values (?, ?, ?, ?, ?, datetime('now'))
+     on conflict(user_id) do update set
+       tier=excluded.tier,
+       status=excluded.status,
+       cashfree_sub_id=excluded.cashfree_sub_id,
+       period_end=excluded.period_end,
+       updated_at=datetime('now')`,
+    [userId, nextTier, nextStatus, nextSubId, periodEndUnix],
+  );
+  return periodEndUnix;
 }
 
 export async function setSubscriptionStatus(
