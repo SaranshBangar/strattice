@@ -32,18 +32,31 @@ async function ensureCashfreeSdk(): Promise<NonNullable<Window["Cashfree"]>> {
       'script[data-cashfree-sdk="v3"]',
     );
     if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("SDK failed")), {
-        once: true,
-      });
-      return;
+      if (existing.dataset.loading === "1") {
+        existing.addEventListener("load", () => resolve(), { once: true });
+        existing.addEventListener(
+          "error",
+          () => reject(new Error("Could not load Cashfree checkout.")),
+          { once: true },
+        );
+        return;
+      }
+      // Remove stale or previously failed script tag so retries re-fetch cleanly.
+      existing.remove();
     }
     const s = document.createElement("script");
     s.src = "https://sdk.cashfree.com/js/v3/cashfree.js";
     s.async = true;
     s.dataset.cashfreeSdk = "v3";
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Could not load Cashfree checkout."));
+    s.dataset.loading = "1";
+    s.onload = () => {
+      delete s.dataset.loading;
+      resolve();
+    };
+    s.onerror = () => {
+      s.remove();
+      reject(new Error("Could not load Cashfree checkout."));
+    };
     document.head.appendChild(s);
   });
   if (!window.Cashfree) throw new Error("Cashfree checkout is unavailable.");
@@ -76,20 +89,25 @@ export function ProPlanCards({
         const res = await startProCheckoutAction(selected, cleanPhone);
         const cfFactory = await ensureCashfreeSdk();
         const cf = cfFactory({ mode: res.mode });
+        let didRedirect = false;
         if (res.kind === "subscription") {
           const out = await cf.subscriptionsCheckout({
             subsSessionId: res.sessionId,
             redirectTarget: "_self",
           });
           if (out?.error?.message) throw new Error(out.error.message);
+          didRedirect = Boolean(out?.redirect);
         } else {
           const out = await cf.checkout({
             paymentSessionId: res.sessionId,
             redirectTarget: "_self",
           });
           if (out?.error?.message) throw new Error(out.error.message);
+          didRedirect = Boolean(out?.redirect);
         }
-        router.refresh();
+        if (!didRedirect) {
+          router.refresh();
+        }
       } catch (e) {
         toast(
           e instanceof Error && e.message
