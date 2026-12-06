@@ -21,12 +21,8 @@ export function FaqList({
           <Accordion.Item
             key={question}
             value={`faq-${i}`}
-            className="group relative card overflow-hidden border border-transparent transition-[background-color,border-color] duration-200 hover:bg-white/[0.025] data-[state=open]:border-accent/25 data-[state=open]:bg-white/[0.045]"
+            className="group relative card overflow-hidden border border-transparent transition-[background-color,border-color] duration-200 hover:bg-white/[0.025] data-[state=open]:border-white/10 data-[state=open]:bg-white/[0.045]"
           >
-            <span
-              aria-hidden="true"
-              className="absolute inset-y-0 left-0 w-[2px] origin-top scale-y-0 bg-accent transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-data-[state=open]:scale-y-100 motion-reduce:transition-none"
-            />
             <Accordion.Header asChild>
               <h3>
                 <Accordion.Trigger className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left text-sm font-medium text-fg transition-[color,transform] duration-150 hover:text-white active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">

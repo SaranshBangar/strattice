@@ -7,6 +7,7 @@ import {
   adminSaveEmailSettingsAction,
   adminSendMassEmailAction,
   adminSendTestEmailAction,
+  adminSendWeeklyDigestNowAction,
   adminSetUserEmailSuppressionAction,
 } from "@/app/actions";
 import {
@@ -137,6 +138,30 @@ export function AdminEmailService({
   const [snippetCopied, setSnippetCopied] = useState(false);
   const [savingSettings, startSaveSettings] = useTransition();
   const [testingConfig, startTestConfig] = useTransition();
+  const [sendingDigest, startSendDigest] = useTransition();
+
+  function triggerWeeklyDigest() {
+    startSendDigest(async () => {
+      try {
+        const res = await adminSendWeeklyDigestNowAction();
+        if (res.ok) {
+          toast(
+            `Weekly digest sent to ${res.to} (+${res.newUsers7d} users, +${res.newPaying7d} paying).`,
+            "success",
+          );
+          const fresh = await adminGetEmailOverviewAction();
+          setLogs(fresh.logs);
+        } else {
+          toast(res.error || "Could not send weekly digest.", "error");
+        }
+      } catch (e) {
+        toast(
+          e instanceof Error ? e.message : "Could not send weekly digest.",
+          "error",
+        );
+      }
+    });
+  }
 
   const excludedKey = excludedUsers.map((u) => u.id).join(",");
 
@@ -854,7 +879,38 @@ export function AdminEmailService({
         </div>
       </section>
 
-      {/* 2. Email Provider Configuration */}
+      {/* 2. Weekly Sunday Developer Digest */}
+      <section className="card p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-sm font-semibold tracking-tight text-fg">
+                Weekly Sunday Developer Digest
+              </h2>
+              <span className="rounded-sm bg-accent/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">
+                Sundays · 09:00 IST
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              Automatic weekly email to{" "}
+              <span className="font-mono text-dim">{adminEmail}</span> with new
+              users (7d + WoW delta), new paying Pro users, active bots, linked
+              exchanges, and top strategies.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={sendingDigest || !overview.configured}
+            onClick={triggerWeeklyDigest}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md bg-white/5 px-3.5 py-2 text-xs font-medium text-fg transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {sendingDigest && <Spinner className="h-3.5 w-3.5" />}
+            Send digest now
+          </button>
+        </div>
+      </section>
+
+      {/* 3. Email Provider Configuration */}
       <section className="card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
