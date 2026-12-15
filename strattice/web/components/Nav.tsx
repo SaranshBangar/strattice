@@ -79,6 +79,8 @@ export function Nav() {
         : "text-muted hover:text-fg",
     ].join(" ");
 
+  const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
+
   return (
     <header
       className={[
@@ -87,7 +89,11 @@ export function Nav() {
         open ? "bg-bg" : "bg-bg/75 backdrop-blur-md",
       ].join(" ")}
     >
-      <nav className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
+      <nav
+        className={`mx-auto flex h-14 items-center justify-between px-4 ${
+          isAdminRoute ? "max-w-7xl" : "max-w-5xl"
+        }`}
+      >
         <Link
           href="/"
           aria-label="Strattice"

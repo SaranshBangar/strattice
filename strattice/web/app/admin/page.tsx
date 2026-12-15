@@ -63,6 +63,7 @@ export default async function AdminPage({
   const [
     stats,
     list,
+    filterCounts,
     supervisor,
     emailOverview,
     emailLogs,
@@ -76,6 +77,7 @@ export default async function AdminPage({
   ] = await Promise.all([
     q.adminStats(),
     q.listUsersAdmin(search, page, 20, filter),
+    q.getAdminUserFilterCounts(search),
     q.getSupervisorStatus(),
     getRedactedEmailOverview(),
     q.listAdminEmailLogs(15),
@@ -165,13 +167,23 @@ export default async function AdminPage({
                   key={opt.value}
                   href={filterHref(opt.value)}
                   className={[
-                    "rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors",
+                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors",
                     filter === opt.value
                       ? "bg-accent/20 text-accent"
                       : "bg-white/5 text-muted hover:bg-white/10 hover:text-fg",
                   ].join(" ")}
                 >
-                  {opt.label}
+                  <span>{opt.label}</span>
+                  <span
+                    className={[
+                      "rounded px-1 py-0.25 text-[10px] tabular-nums",
+                      filter === opt.value
+                        ? "bg-accent/20 text-accent"
+                        : "bg-white/5 text-faint",
+                    ].join(" ")}
+                  >
+                    {filterCounts[opt.value]}
+                  </span>
                 </Link>
               ))}
             </div>

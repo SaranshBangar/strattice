@@ -1,7 +1,7 @@
 "use client";
 // One editable row in the admin user table. Tier changes and the bot kill-switch
 // call server actions that re-verify admin server-side.
-import { Fragment, useEffect, useState, useTransition } from "react";
+import { Fragment, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Select } from "@/components/Select";
 import {
@@ -66,28 +66,45 @@ export function AdminUserRow({
   const [inspectOpen, setInspectOpen] = useState(false);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [detail, setDetail] = useState<AdminUserDetail | null>(null);
+  const inspectSeqRef = useRef(0);
   const [err, setErr] = useState<string | null>(null);
   const toast = useToast();
 
   async function toggleInspect() {
+    const seq = ++inspectSeqRef.current;
     if (inspectOpen) {
       setInspectOpen(false);
+      setInspectLoading(false);
       return;
     }
     setInspectOpen(true);
     setInspectLoading(true);
     try {
       const res = await adminInspectUserAction(u.id);
+      if (inspectSeqRef.current !== seq) return;
       setDetail(res);
     } catch (e) {
+      if (inspectSeqRef.current !== seq) return;
       toast(
         e instanceof Error ? e.message : "Could not load user inspector.",
         "error",
       );
       setInspectOpen(false);
     } finally {
-      setInspectLoading(false);
+      if (inspectSeqRef.current === seq) {
+        setInspectLoading(false);
+      }
     }
+  }
+
+  function handleRowClick(e: React.MouseEvent<HTMLTableRowElement>) {
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest("button, a, input, select, textarea, [data-no-row-toggle]")
+    ) {
+      return;
+    }
+    void toggleInspect();
   }
 
   function apply(next: string) {
@@ -193,7 +210,11 @@ export function AdminUserRow({
 
   return (
     <Fragment>
-      <tr className="align-middle odd:bg-white/[0.015] hover:bg-inset/40">
+      <tr
+        onClick={handleRowClick}
+        className="cursor-pointer align-middle odd:bg-white/[0.015] hover:bg-inset/40"
+        aria-expanded={inspectOpen}
+      >
         <td className="px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-sm text-fg">
             <span>{u.email}</span>
@@ -266,7 +287,7 @@ export function AdminUserRow({
         <td className="px-4 py-2.5 text-right font-mono tnum text-xs text-dim">
           {u.trades}
         </td>
-        <td className="px-4 py-2.5">
+        <td className="px-4 py-2.5" data-no-row-toggle>
           <div className="flex items-center gap-2">
             <Select
               size="sm"
@@ -283,7 +304,7 @@ export function AdminUserRow({
             )}
           </div>
         </td>
-        <td className="px-4 py-2.5 text-right">
+        <td className="px-4 py-2.5 text-right" data-no-row-toggle>
           <div className="inline-flex items-center gap-1.5">
             <button
               type="button"
