@@ -2,6 +2,11 @@ import "server-only";
 import { createHmac } from "node:crypto";
 import type { Exchange } from "./exchanges";
 
+const PRIMARY_STATIC_IP =
+  (process.env.NEXT_PUBLIC_OUTBOUND_STATIC_IPS ?? "")
+    .split(",")[0]
+    ?.trim() || "54.195.3.54";
+
 export interface CredentialVerification {
   status: "verified" | "ip_blocked" | "invalid_key" | "unreachable";
   quoteCurrency: "INR" | "USDT";
@@ -51,8 +56,7 @@ export async function verifyExchangeCredentials(
         return {
           status: "ip_blocked",
           quoteCurrency,
-          message:
-            "Keys saved! CoinDCX IP-restricted this web check (normal if whitelisted to Strattice worker static IPs 54.195.3.54, 54.217.142.99).",
+          message: `Keys saved! CoinDCX IP-restricted this web check (normal if whitelisted to Strattice static IP ${PRIMARY_STATIC_IP}).`,
         };
       }
       return {
@@ -93,8 +97,7 @@ export async function verifyExchangeCredentials(
       return {
         status: "ip_blocked",
         quoteCurrency,
-        message:
-          "Keys saved! Binance blocked the web region/IP check (orders route through Strattice worker static IPs 54.195.3.54, 54.217.142.99).",
+        message: `Keys saved! Binance blocked the web region/IP check (orders route through Strattice static IP ${PRIMARY_STATIC_IP}).`,
       };
     }
     return {
