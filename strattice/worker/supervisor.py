@@ -595,7 +595,7 @@ def _publish_one(uid: str, db: Path, u: dict, quote: str, cred_fp: str,
         if SUPERVISOR_MODE == "inproc":
             with _engines_lock:
                 eng_err = (_engines.get(uid) or {}).get("last_error")
-            err = cred_error or eng_err
+            err = cred_error or u.get("cred_error") or eng_err
         else:
             entry = _procs.get(uid)
             rc = entry["proc"].poll() if entry else None
@@ -606,7 +606,7 @@ def _publish_one(uid: str, db: Path, u: dict, quote: str, cred_fp: str,
             elif entry and rc is not None:
                 err = f"engine exited rc={rc}"
             else:
-                err = cred_error
+                err = cred_error or u.get("cred_error")
         return uid, None, err
     except Exception as e:
         return uid, e, None

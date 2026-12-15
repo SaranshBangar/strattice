@@ -37,6 +37,9 @@ class FakeD1:
         self.con.commit()
         return []
 
+    def batch(self, statements: list[tuple[str, list | None]]) -> list[list[dict]]:
+        return [self.query(sql, p) for sql, p in statements]
+
 
 def test_d1_chunking_and_hydration() -> None:
     db = FakeD1()

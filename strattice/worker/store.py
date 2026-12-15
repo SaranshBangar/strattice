@@ -67,11 +67,39 @@ class D1:
                     json=payload,
                     timeout=30,
                 )
+                err_body = None
+                if r.status_code >= 400:
+                    try:
+                        parsed = r.json()
+                        if isinstance(parsed, dict) and parsed.get("success") is False:
+                            err_body = parsed.get("errors") or parsed.get("error")
+                    except ValueError:
+                        err_body = None
+                if err_body is not None:
+                    err_text = str(err_body)
+                    err_lower = err_text.lower()
+                    is_deterministic = r.status_code == 400 or any(
+                        tok in err_lower
+                        for tok in (
+                            "d1_error",
+                            "sqlite",
+                            "no such column",
+                            "no such table",
+                            "duplicate column",
+                            "has no column",
+                            "syntax error",
+                            "constraint",
+                        )
+                    )
+                    if is_deterministic:
+                        raise RuntimeError(f"D1 error: {err_text}")
                 if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
                     ra = r.headers.get("Retry-After")
                     delay = float(ra) if ra and ra.isdigit() else (0.5 * (2 ** attempt))
                     time.sleep(min(5.0, delay + random.uniform(0.0, 0.3)))
                     continue
+                if err_body is not None:
+                    raise RuntimeError(f"D1 error: {err_body}")
                 r.raise_for_status()
                 body = r.json()
                 if not body.get("success"):
@@ -212,8 +240,6 @@ def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
             for s in strats_by_uid.get(uid, []):
                 parsed_params = json.loads(s["params"]) if s.get("params") else None
                 strats.append({**s, "enabled": bool(s["enabled"]), "params": parsed_params})
-            api_key = crypto.decrypt(r["api_key_enc"])
-            secret = crypto.decrypt(r["secret_enc"])
         except Exception as e:
             now_m = time.monotonic()
             with _state_lock:
@@ -231,6 +257,34 @@ def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
                 except Exception:
                     pass
             continue
+
+        cred_error: str | None = None
+        try:
+            api_key = crypto.decrypt(r["api_key_enc"])
+            secret = crypto.decrypt(r["secret_enc"])
+        except Exception as e:
+            now_m = time.monotonic()
+            with _state_lock:
+                last_log = _unreadable_logged.get(uid, -1e9)
+                should_log = (now_m - last_log) >= 3600.0
+                if should_log:
+                    _unreadable_logged[uid] = now_m
+            if should_log:
+                logging.getLogger("store").error(
+                    "unreadable credentials for user %s (live=%s): %s (%s)",
+                    uid[:8], bool(r["live"]), e, type(e).__name__,
+                )
+            if bool(r["live"]):
+                if should_log:
+                    try:
+                        heartbeat(db, uid, "Stored credentials or strategy config unreadable - please re-save in Account.")
+                    except Exception:
+                        pass
+                continue
+            api_key = ""
+            secret = ""
+            cred_error = "Stored API keys unreadable - running Practice Mode only; re-save keys in Account before going live."
+
         out.append({
             "user_id": uid,
             "exchange": (r.get("exchange") or "coindcx").lower(),
@@ -240,6 +294,7 @@ def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
             "strategies": strats,
             "api_key": api_key,
             "secret": secret,
+            "cred_error": cred_error,
         })
     return out
 
