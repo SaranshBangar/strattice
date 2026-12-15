@@ -2,17 +2,15 @@
 import { useState } from "react";
 
 export function AdminTabs({
-  emailConfigured,
   activeCouponsCount,
-  opsErrorsCount = 0,
+  opsHealthy = true,
   overviewContent,
   emailContent,
   couponsContent,
   opsContent,
 }: {
-  emailConfigured: boolean;
   activeCouponsCount: number;
-  opsErrorsCount?: number;
+  opsHealthy?: boolean;
   overviewContent: React.ReactNode;
   emailContent: React.ReactNode;
   couponsContent: React.ReactNode;
@@ -67,12 +65,6 @@ export function AdminTabs({
               : "text-muted hover:text-fg"
           }`}
         >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              emailConfigured ? "bg-gain" : "bg-warn"
-            }`}
-            aria-hidden="true"
-          />
           Email Service
         </button>
         {opsContent && (
@@ -89,8 +81,9 @@ export function AdminTabs({
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                opsErrorsCount > 0 ? "bg-loss" : "bg-gain"
+                opsHealthy ? "bg-gain" : "bg-red-500"
               }`}
+              title={opsHealthy ? "All systems healthy" : "Operational issue detected"}
               aria-hidden="true"
             />
             Ops &amp; Health
