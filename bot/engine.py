@@ -491,9 +491,13 @@ class Engine:
                                      strat.name, strat.market, live_px, price,
                                      strat.entry_slippage_cap_pct * 100)
                             continue
-                    if overlay_mult is None:
-                        overlay_mult = self._overlay_mult(candle_cache)
-                    mult = overlay_mult * self._vol_target_mult(strat, closed) \
+                    if getattr(strat, "bypass_btc_filter", False):
+                        strat_overlay = 1.0
+                    else:
+                        if overlay_mult is None:
+                            overlay_mult = self._overlay_mult(candle_cache)
+                        strat_overlay = overlay_mult
+                    mult = strat_overlay * self._vol_target_mult(strat, closed) \
                         * sizing.sleeve_derisk_mult(strat.name, strat.sleeve_frac, self.client)
                     if mult <= 0:
                         log.info("%s %s BUY skipped: entry multiplier 0 (overlay/derisk)",

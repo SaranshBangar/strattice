@@ -51,7 +51,7 @@ export function ReferralCard({
             <span className="font-semibold text-gain">
               +{referrerBonusDays} Pro {referrerBonusDays === 1 ? "day" : "days"}
             </span>{" "}
-            when their paid upgrade settles.
+            after they upgrade, link their exchange API keys, and complete their first trade.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -112,6 +112,21 @@ export function ReferralCard({
           </div>
         </div>
       </div>
+
+      {summary.friendQualification ? (
+        <div className="mt-3 rounded-md border border-line bg-inset px-3 py-2 text-xs text-muted">
+          Invited via{" "}
+          <span className="font-mono font-medium text-fg">
+            {summary.pendingFriendReferralCode ?? "referral"}
+          </span>
+          :{" "}
+          {!summary.friendQualification.hasLinkedKeys
+            ? "Link your exchange keys on the Account page and make 1 trade to qualify the referral bonus."
+            : !summary.friendQualification.hasQualifyingTrade
+              ? "Keys linked. Make at least 1 trade (live or practice) to qualify the referral bonus."
+              : "Trade requirement complete."}
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -2,7 +2,7 @@
 import "server-only";
 import { randomUUID } from "crypto";
 import { d1Batch, d1Query, d1First } from "./d1";
-import { encrypt } from "./crypto";
+import { decrypt, encrypt } from "./crypto";
 import { resolveTier, isAllowed, type Tier } from "./entitlements";
 import {
   DEFAULT_EXCHANGE,
@@ -300,6 +300,7 @@ const PREFS_DDL = `create table if not exists notification_prefs (
   currency         text not null default 'INR',
   stat_window      text not null default '1d',
   allow_shorting   integer not null default 0,
+  btc_filter_enabled integer not null default 1,
   updated_at       text not null default (datetime('now'))
 )`;
 
@@ -310,6 +311,8 @@ const STAT_WINDOW_DDL = `alter table notification_prefs add column stat_window t
 // allow_shorting shipped after stat_window (migration 0007): opt-in gate for short-capable
 // strategy templates. Default OFF - shorting is an explicit, separate consent.
 const ALLOW_SHORTING_DDL = `alter table notification_prefs add column allow_shorting integer not null default 0`;
+// btc_filter_enabled shipped in migration 0015: optional per-user override for the BTC 100-day SMA regime filter. Default ON.
+const BTC_FILTER_DDL = `alter table notification_prefs add column btc_filter_enabled integer not null default 1`;
 
 async function withPrefsTable<T>(fn: () => Promise<T>): Promise<T> {
   const ignoreDup = async (ddl: string) => {
@@ -319,7 +322,7 @@ async function withPrefsTable<T>(fn: () => Promise<T>): Promise<T> {
       if (!String(e2).includes("duplicate column")) throw e2;
     }
   };
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     try {
       return await fn();
     } catch (e) {
@@ -340,6 +343,10 @@ async function withPrefsTable<T>(fn: () => Promise<T>): Promise<T> {
         await ignoreDup(ALLOW_SHORTING_DDL);
         continue;
       }
+      if (msg.includes("no such column: btc_filter_enabled")) {
+        await ignoreDup(BTC_FILTER_DDL);
+        continue;
+      }
       throw e;
     }
   }
@@ -353,6 +360,7 @@ export interface UserPrefs {
   currency: string;
   statWindow: string;
   allowShorting: boolean;
+  btcFilterEnabled: boolean;
 }
 
 /** Read all user preferences in a single D1 round-trip. */
@@ -365,8 +373,9 @@ export async function getUserPrefs(userId: string): Promise<UserPrefs> {
       currency: string | null;
       stat_window: string | null;
       allow_shorting: number | null;
+      btc_filter_enabled: number | null;
     }>(
-      "select email_enabled, telegram_enabled, telegram_chat_id, currency, stat_window, allow_shorting from notification_prefs where user_id = ?",
+      "select email_enabled, telegram_enabled, telegram_chat_id, currency, stat_window, allow_shorting, btc_filter_enabled from notification_prefs where user_id = ?",
       [userId],
     ),
   );
@@ -378,6 +387,7 @@ export async function getUserPrefs(userId: string): Promise<UserPrefs> {
       currency: "INR",
       statWindow: "1d",
       allowShorting: false,
+      btcFilterEnabled: true,
     };
   }
   return {
@@ -387,6 +397,7 @@ export async function getUserPrefs(userId: string): Promise<UserPrefs> {
     currency: row.currency ?? "INR",
     statWindow: row.stat_window ?? "1d",
     allowShorting: !!row.allow_shorting,
+    btcFilterEnabled: row.btc_filter_enabled == null ? true : !!row.btc_filter_enabled,
   };
 }
 
@@ -494,6 +505,17 @@ export async function setAllowShorting(userId: string, allowed: boolean) {
      values (?,?, datetime('now'))
      on conflict(user_id) do update set allow_shorting=excluded.allow_shorting, updated_at=datetime('now')`,
       [userId, allowed ? 1 : 0],
+    ),
+  );
+}
+
+export async function setBtcFilterEnabled(userId: string, enabled: boolean) {
+  await withPrefsTable(() =>
+    d1Query(
+      `insert into notification_prefs(user_id, btc_filter_enabled, updated_at)
+     values (?,?, datetime('now'))
+     on conflict(user_id) do update set btc_filter_enabled=excluded.btc_filter_enabled, updated_at=datetime('now')`,
+      [userId, enabled ? 1 : 0],
     ),
   );
 }
@@ -1132,10 +1154,22 @@ export interface AdminUser {
   bot_active: number;
   bot_live: number;
   last_heartbeat: number | null;
+  last_error: string | null;
   linked: number;
+  exchange: string | null;
+  strategy_count: number;
   trades: number;
   email_suppressed: number;
 }
+
+export type AdminUserFilter =
+  | "all"
+  | "errors"
+  | "active"
+  | "live"
+  | "no_keys"
+  | "no_strategies"
+  | "expiring_7d";
 
 const NOW_S = "cast(strftime('%s','now') as integer)";
 const PAYING = `s.status = 'active' and s.tier != 'free' and s.period_end is not null and s.period_end > ${NOW_S}
@@ -1169,6 +1203,7 @@ export async function listUsersAdmin(
   search = "",
   page = 1,
   pageSize = 20,
+  filter: AdminUserFilter = "all",
 ): Promise<{
   rows: AdminUser[];
   total: number;
@@ -1179,17 +1214,48 @@ export async function listUsersAdmin(
   const size = Math.min(100, Math.max(5, pageSize));
   const cleanSearch = search.trim().slice(0, 100).toLowerCase();
   const like = `%${escapeLike(cleanSearch)}%`;
+  const whereClauses = ["lower(u.email) like ? escape '\\'"];
+  const filterParams: (string | number)[] = [like];
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (filter === "errors") {
+    whereClauses.push("b.last_error is not null and b.last_error != ''");
+  } else if (filter === "active") {
+    whereClauses.push("coalesce(b.active, 0) = 1");
+  } else if (filter === "live") {
+    whereClauses.push("coalesce(b.active, 0) = 1 and coalesce(b.live, 0) = 1");
+  } else if (filter === "no_keys") {
+    whereClauses.push("c.user_id is null");
+  } else if (filter === "no_strategies") {
+    whereClauses.push(
+      "(select count(*) from user_strategies us where us.user_id = u.id and us.enabled = 1) = 0",
+    );
+  } else if (filter === "expiring_7d") {
+    whereClauses.push(
+      "lower(coalesce(s.tier, 'free')) != 'free' and s.status = 'active' and s.period_end is not null and s.period_end between ? and ?",
+    );
+    filterParams.push(nowSec, nowSec + 7 * 86_400);
+  }
+
+  const whereSql = whereClauses.join(" and ");
   const [countRows, rows] = await withSuppressionsTable(() =>
     d1Batch([
       {
-        sql: "select count(*) as n from user where lower(email) like ? escape '\\'",
-        params: [like],
+        sql: `select count(*) as n
+              from user u
+              left join subscriptions s on s.user_id = u.id
+              left join bot_state b on b.user_id = u.id
+              left join exchange_credentials c on c.user_id = u.id
+              where ${whereSql}`,
+        params: filterParams,
       },
       {
         sql: `select u.id, u.email, u.name, u.createdAt as created_at,
                 coalesce(s.tier,'free') as tier, coalesce(s.status,'-') as status, s.period_end,
-                coalesce(b.active,0) as bot_active, coalesce(b.live,0) as bot_live, b.last_heartbeat,
+                coalesce(b.active,0) as bot_active, coalesce(b.live,0) as bot_live, b.last_heartbeat, b.last_error,
                 (case when c.user_id is not null then 1 else 0 end) as linked,
+                c.exchange as exchange,
+                (select count(*) from user_strategies us where us.user_id = u.id and us.enabled = 1) as strategy_count,
                 (select count(*) from trades t where t.user_id = u.id) as trades,
                 (case when es.user_id is not null then 1 else 0 end) as email_suppressed
          from user u
@@ -1197,10 +1263,10 @@ export async function listUsersAdmin(
          left join bot_state b on b.user_id = u.id
          left join exchange_credentials c on c.user_id = u.id
          left join email_suppressions es on es.user_id = u.id
-         where lower(u.email) like ? escape '\\'
+         where ${whereSql}
          order by u.createdAt desc
          limit ? offset ?`,
-        params: [like, size, (p - 1) * size],
+        params: [...filterParams, size, (p - 1) * size],
       },
     ]),
   );
@@ -1507,7 +1573,7 @@ export async function getDashboardInitial(
       taxRows,
     ] = await d1Batch([
       {
-        sql: "select email_enabled, telegram_enabled, telegram_chat_id, currency, stat_window, allow_shorting from notification_prefs where user_id = ?",
+        sql: "select email_enabled, telegram_enabled, telegram_chat_id, currency, stat_window, allow_shorting, btc_filter_enabled from notification_prefs where user_id = ?",
         params: [userId],
       },
       {
@@ -1581,6 +1647,8 @@ export async function getDashboardInitial(
           currency: (pRow.currency as string | null) ?? "INR",
           statWindow: (pRow.stat_window as string | null) ?? "1d",
           allowShorting: !!pRow.allow_shorting,
+          btcFilterEnabled:
+            pRow.btc_filter_enabled == null ? true : !!pRow.btc_filter_enabled,
         }
       : {
           emailEnabled: true,
@@ -1589,6 +1657,7 @@ export async function getDashboardInitial(
           currency: "INR",
           statWindow: "1d",
           allowShorting: false,
+          btcFilterEnabled: true,
         };
     const credRow = credRows[0] as
       | { key_label: string; exchange: string }
@@ -2242,4 +2311,457 @@ export async function getWeeklyFounderDigest(
         : "unknown",
     })),
   };
+}
+
+// ---------- Market candle cache read helper ----------
+export interface CachedCandlePoint {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+export async function getCachedMarketCandles(): Promise<
+  Record<string, CachedCandlePoint[]>
+> {
+  try {
+    const rows = await d1Query<{ pair: string; bars_json: string }>(
+      "select pair, bars_json from market_candles where interval = '1d' order by updated_at desc",
+    );
+    const out: Record<string, CachedCandlePoint[]> = {};
+    for (const row of rows) {
+      if (out[row.pair]) continue;
+      try {
+        const arr = JSON.parse(row.bars_json);
+        if (!Array.isArray(arr)) continue;
+        const pts: CachedCandlePoint[] = [];
+        for (const item of arr) {
+          if (Array.isArray(item) && item.length >= 6) {
+            pts.push({
+              t: Number(item[0]),
+              o: Number(item[1]),
+              h: Number(item[2]),
+              l: Number(item[3]),
+              c: Number(item[4]),
+              v: Number(item[5]),
+            });
+          } else if (item && typeof item === "object" && "t" in item) {
+            pts.push({
+              t: Number(item.t),
+              o: Number(item.o),
+              h: Number(item.h),
+              l: Number(item.l),
+              c: Number(item.c),
+              v: Number(item.v),
+            });
+          }
+        }
+        if (pts.length > 0) out[row.pair] = pts;
+      } catch {
+        // ignore malformed cache entry
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+// ---------- Admin Activation Funnel, User Drill-down, Billing & Telemetry ----------
+export interface AdminActivationFunnel {
+  signedUp: number;
+  verified: number;
+  keysLinked: number;
+  strategyAdded: number;
+  botActive: number;
+  botLive: number;
+  paying: number;
+  activeZeroStrategy: number;
+  botsWithErrors: number;
+  staleHeartbeats: number;
+}
+
+export async function getAdminActivationFunnel(): Promise<AdminActivationFunnel> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const staleCutoff = nowSec - 600;
+  try {
+    const [
+      userCounts,
+      keysCount,
+      stratCount,
+      botCounts,
+      payCount,
+      zeroStratBots,
+      errBots,
+      staleBots,
+    ] = await withCheckoutsTable(() =>
+      d1Batch([
+        {
+          sql: `select count(*) as total,
+                  coalesce(sum(case when emailVerified = 1 then 1 else 0 end), 0) as verified
+                from user`,
+        },
+        { sql: "select count(*) as n from exchange_credentials" },
+        {
+          sql: "select count(distinct user_id) as n from user_strategies where enabled = 1",
+        },
+        {
+          sql: `select coalesce(sum(case when active = 1 then 1 else 0 end), 0) as active,
+                  coalesce(sum(case when active = 1 and live = 1 then 1 else 0 end), 0) as live
+                from bot_state`,
+        },
+        { sql: `select count(*) as n from subscriptions s where ${PAYING}` },
+        {
+          sql: `select count(*) as n from bot_state b
+                where b.active = 1
+                  and not exists (select 1 from user_strategies us where us.user_id = b.user_id and us.enabled = 1)`,
+        },
+        {
+          sql: "select count(*) as n from bot_state where last_error is not null and last_error != ''",
+        },
+        {
+          sql: "select count(*) as n from bot_state where active = 1 and (last_heartbeat is null or last_heartbeat < ?)",
+          params: [staleCutoff],
+        },
+      ]),
+    );
+    const uc = userCounts[0] as { total: number; verified: number } | undefined;
+    const kc = keysCount[0] as { n: number } | undefined;
+    const sc = stratCount[0] as { n: number } | undefined;
+    const bc = botCounts[0] as { active: number; live: number } | undefined;
+    const pc = payCount[0] as { n: number } | undefined;
+    const zs = zeroStratBots[0] as { n: number } | undefined;
+    const eb = errBots[0] as { n: number } | undefined;
+    const sb = staleBots[0] as { n: number } | undefined;
+    return {
+      signedUp: Number(uc?.total ?? 0),
+      verified: Number(uc?.verified ?? 0),
+      keysLinked: Number(kc?.n ?? 0),
+      strategyAdded: Number(sc?.n ?? 0),
+      botActive: Number(bc?.active ?? 0),
+      botLive: Number(bc?.live ?? 0),
+      paying: Number(pc?.n ?? 0),
+      activeZeroStrategy: Number(zs?.n ?? 0),
+      botsWithErrors: Number(eb?.n ?? 0),
+      staleHeartbeats: Number(sb?.n ?? 0),
+    };
+  } catch {
+    return {
+      signedUp: 0,
+      verified: 0,
+      keysLinked: 0,
+      strategyAdded: 0,
+      botActive: 0,
+      botLive: 0,
+      paying: 0,
+      activeZeroStrategy: 0,
+      botsWithErrors: 0,
+      staleHeartbeats: 0,
+    };
+  }
+}
+
+export interface AdminUserDetail {
+  user: {
+    id: string;
+    email: string;
+    name: string | null;
+    emailVerified: number;
+    created_at: number | null;
+  };
+  subscription: SubRow | null;
+  bot: BotState;
+  credentials: {
+    linked: boolean;
+    exchange: string | null;
+    keyLabel: string | null;
+    createdAt: string | null;
+    cryptoHealth: "ok" | "unreadable" | "none";
+  };
+  strategies: StrategyRow[];
+  recentTrades: Array<{
+    strategy: string;
+    market: string;
+    side: string;
+    qty: number;
+    price: number;
+    notional: number;
+    status: string;
+    realized_pnl: number;
+    tds: number;
+    dry_run: number;
+    ts: string;
+  }>;
+  openPositions: Array<{
+    strategy: string;
+    market: string;
+    qty: number;
+    avg_price: number;
+  }>;
+  recentWebhooks: Array<{
+    id: string;
+    market: string;
+    action: string;
+    status: string;
+    error: string | null;
+    created_at: number;
+  }>;
+}
+
+export async function getAdminUserDetail(
+  userId: string,
+): Promise<AdminUserDetail | null> {
+  const userRow = await d1First<{
+    id: string;
+    email: string;
+    name: string | null;
+    emailVerified: number;
+    created_at: number | null;
+  }>(
+    "select id, email, name, emailVerified, createdAt as created_at from user where id = ?",
+    [userId],
+  );
+  if (!userRow) return null;
+
+  const [sub, bot, credRow, strategies, recentTrades, openPos, webhooks] =
+    await Promise.all([
+      getSubscription(userId),
+      getBotState(userId),
+      d1First<{
+        api_key_enc: string;
+        secret_enc: string;
+        key_label: string | null;
+        exchange: string;
+        created_at: string;
+      }>(
+        "select api_key_enc, secret_enc, key_label, exchange, created_at from exchange_credentials where user_id = ?",
+        [userId],
+      ),
+      listStrategies(userId),
+      d1Query<{
+        strategy: string;
+        market: string;
+        side: string;
+        qty: number;
+        price: number;
+        notional: number;
+        status: string;
+        realized_pnl: number;
+        tds: number;
+        dry_run: number;
+        ts: string;
+      }>(
+        "select strategy, market, side, qty, price, notional, status, realized_pnl, tds, dry_run, ts from trades where user_id = ? order by ts desc limit 10",
+        [userId],
+      ),
+      d1Query<{
+        strategy: string;
+        market: string;
+        qty: number;
+        avg_price: number;
+      }>(
+        "select strategy, market, qty, avg_price from positions where user_id = ? and qty != 0",
+        [userId],
+      ),
+      d1Query<{
+        id: string;
+        market: string;
+        action: string;
+        status: string;
+        error: string | null;
+        created_at: number;
+      }>(
+        "select id, market, action, status, error, created_at from webhook_signals where user_id = ? order by created_at desc limit 5",
+        [userId],
+      ).catch(() => []),
+    ]);
+
+  let cryptoHealth: "ok" | "unreadable" | "none" = "none";
+  if (credRow) {
+    try {
+      await decrypt(credRow.api_key_enc);
+      await decrypt(credRow.secret_enc);
+      cryptoHealth = "ok";
+    } catch {
+      cryptoHealth = "unreadable";
+    }
+  }
+
+  return {
+    user: userRow,
+    subscription: sub,
+    bot,
+    credentials: credRow
+      ? {
+          linked: true,
+          exchange: credRow.exchange,
+          keyLabel: credRow.key_label,
+          createdAt: credRow.created_at,
+          cryptoHealth,
+        }
+      : {
+          linked: false,
+          exchange: null,
+          keyLabel: null,
+          createdAt: null,
+          cryptoHealth: "none",
+        },
+    strategies,
+    recentTrades,
+    openPositions: openPos,
+    recentWebhooks: webhooks,
+  };
+}
+
+export interface AdminBillingDiagnostics {
+  events: Array<{
+    id: string;
+    user_id: string | null;
+    email: string | null;
+    type: string;
+    processed_at: string | null;
+    ts: string;
+  }>;
+  checkouts: Array<{
+    cashfree_sub_id: string;
+    user_id: string;
+    email: string | null;
+    tier: string;
+    status: string;
+    expected_amount_inr: number | null;
+    coupon_code: string | null;
+    referral_code: string | null;
+    created_at: string;
+  }>;
+  expiringSoon: Array<{
+    user_id: string;
+    email: string;
+    tier: string;
+    period_end: number;
+  }>;
+}
+
+export async function getAdminBillingDiagnostics(): Promise<AdminBillingDiagnostics> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expiryHorizon = nowSec + 7 * 86_400;
+  try {
+    const [events, checkouts, expiringSoon] = await withCheckoutsTable(() =>
+      Promise.all([
+        d1Query<{
+          id: string;
+          user_id: string | null;
+          email: string | null;
+          type: string;
+          processed_at: string | null;
+          ts: string;
+        }>(
+          `select be.id, be.user_id, u.email, be.type, be.processed_at, be.ts
+           from billing_events be
+           left join user u on u.id = be.user_id
+           order by be.ts desc
+           limit 20`,
+        ),
+        d1Query<{
+          cashfree_sub_id: string;
+          user_id: string;
+          email: string | null;
+          tier: string;
+          status: string;
+          expected_amount_inr: number | null;
+          coupon_code: string | null;
+          referral_code: string | null;
+          created_at: string;
+        }>(
+          `select sc.cashfree_sub_id, sc.user_id, u.email, sc.tier, sc.status,
+                  sc.expected_amount_inr, sc.coupon_code, sc.referral_code, sc.created_at
+           from subscription_checkouts sc
+           left join user u on u.id = sc.user_id
+           order by sc.created_at desc
+           limit 20`,
+        ),
+        d1Query<{
+          user_id: string;
+          email: string;
+          tier: string;
+          period_end: number;
+        }>(
+          `select s.user_id, u.email, s.tier, s.period_end
+           from subscriptions s
+           join user u on u.id = s.user_id
+           where lower(s.tier) != 'free'
+             and s.status = 'active'
+             and s.period_end is not null
+             and s.period_end between ? and ?
+           order by s.period_end asc
+           limit 20`,
+          [nowSec, expiryHorizon],
+        ),
+      ]),
+    );
+    return { events, checkouts, expiringSoon };
+  } catch {
+    return { events: [], checkouts: [], expiringSoon: [] };
+  }
+}
+
+export interface AdminExecutionTelemetry {
+  trades24hTotal: number;
+  trades24hLive: number;
+  trades24hPaper: number;
+  failedOrders24h: number;
+  webhooksPending: number;
+  webhooksExecuted24h: number;
+  webhooksFailed24h: number;
+}
+
+export async function getAdminExecutionTelemetry(): Promise<AdminExecutionTelemetry> {
+  const cutoffIso = new Date(Date.now() - 86_400_000).toISOString();
+  const cutoffSec = Math.floor(Date.now() / 1000) - 86_400;
+  try {
+    const [tradeRow, webhookRow] = await Promise.all([
+      d1First<{
+        executed: number;
+        live: number;
+        paper: number;
+        failed: number;
+      }>(
+        `select
+           coalesce(sum(case when ${EXECUTED} then 1 else 0 end), 0) as executed,
+           coalesce(sum(case when ${EXECUTED} and dry_run = 0 then 1 else 0 end), 0) as live,
+           coalesce(sum(case when ${EXECUTED} and dry_run = 1 then 1 else 0 end), 0) as paper,
+           coalesce(sum(case when status not in ('placed', 'dry_run') then 1 else 0 end), 0) as failed
+         from trades where ts >= ?`,
+        [cutoffIso],
+      ),
+      d1First<{ pending: number; executed: number; failed: number }>(
+        `select
+           coalesce(sum(case when status = 'pending' then 1 else 0 end), 0) as pending,
+           coalesce(sum(case when status = 'executed' and created_at >= ? then 1 else 0 end), 0) as executed,
+           coalesce(sum(case when status = 'failed' and created_at >= ? then 1 else 0 end), 0) as failed
+         from webhook_signals`,
+        [cutoffSec, cutoffSec],
+      ).catch(() => ({ pending: 0, executed: 0, failed: 0 })),
+    ]);
+    return {
+      trades24hTotal: Number(tradeRow?.executed ?? 0),
+      trades24hLive: Number(tradeRow?.live ?? 0),
+      trades24hPaper: Number(tradeRow?.paper ?? 0),
+      failedOrders24h: Number(tradeRow?.failed ?? 0),
+      webhooksPending: Number(webhookRow?.pending ?? 0),
+      webhooksExecuted24h: Number(webhookRow?.executed ?? 0),
+      webhooksFailed24h: Number(webhookRow?.failed ?? 0),
+    };
+  } catch {
+    return {
+      trades24hTotal: 0,
+      trades24hLive: 0,
+      trades24hPaper: 0,
+      failedOrders24h: 0,
+      webhooksPending: 0,
+      webhooksExecuted24h: 0,
+      webhooksFailed24h: 0,
+    };
+  }
 }

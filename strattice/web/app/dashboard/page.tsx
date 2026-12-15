@@ -31,6 +31,10 @@ import { fmt, money, shortTs, tsMs, xFractions } from "@/lib/dashboard-format";
 import { EXCHANGE_META } from "@/lib/exchanges";
 import { statWindow, windowSinceISO } from "@/lib/stat-window";
 import { Term } from "@/components/Term";
+import { MarketRegimeRadar } from "@/components/MarketRegimeRadar";
+import { evaluateBtcRegime, evaluateStrategySignal } from "@/lib/signal-radar";
+import { marketFor } from "@/lib/exchanges";
+import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 
 export const dynamic = "force-dynamic";
 
@@ -55,9 +59,11 @@ export default async function DashboardPage() {
   const win = statWindow(prefs.statWindow);
   const sinceISO = windowSinceISO(win.hours);
   const currency = prefs.currency;
-  const [{ series, daily }, rateRaw] = await Promise.all([
+  const [{ series, daily }, rateRaw, candlesByPair] = await Promise.all([
     q.getDashboardSeries(user.id, sinceISO, win.days),
     usdRate(currency),
+    q.getCachedMarketCandles(),
+    bindReferralCookieIfPresent({ id: user.id, email: user.email }),
   ]);
   const trendCaption =
     win.key === "all" ? "All-time trends" : `Trends · last ${win.label}`;
@@ -147,19 +153,40 @@ export default async function DashboardPage() {
   // trades exist; until then the card says plainly that everything is simulated.
   const hasLive = stats.liveTrades > 0;
 
-  // Onboarding: the three things that must be true before the bot can trade.
+  const btcCandles =
+    candlesByPair["B-BTC_USDT"] ??
+    candlesByPair["BTC_USDT"] ??
+    candlesByPair["I-BTC_INR"] ??
+    candlesByPair["BTC_INR"] ??
+    Object.entries(candlesByPair).find(([k]) => /BTC/i.test(k))?.[1] ??
+    null;
+  const btcRegime = evaluateBtcRegime(btcCandles, prefs.btcFilterEnabled);
+  const radarRows = strategies
+    .filter((s) => s.enabled)
+    .map((s) => {
+      const candles =
+        candlesByPair[s.market] ??
+        candlesByPair[marketFor("binance", s.market)] ??
+        candlesByPair[
+          s.market.replace(/^I-/, "B-").replace(/_INR$/, "_USDT")
+        ] ??
+        null;
+      return evaluateStrategySignal(
+        s.template,
+        s.market,
+        candles,
+        s.params,
+        btcRegime.blocking,
+      );
+    });
+
+  // Onboarding: Practice Mode starts in 1 click; exchange keys are optional until Live Mode.
   const setupSteps: {
     done: boolean;
     label: string;
     hint: string;
     href: string;
   }[] = [
-    {
-      done: creds.linked,
-      label: "Connect your CoinDCX or Binance account",
-      hint: "Trading on, withdrawals off. Encrypted safely.",
-      href: "/account",
-    },
     {
       done: strategies.length > 0,
       label: "Pick a strategy",
@@ -169,7 +196,13 @@ export default async function DashboardPage() {
     {
       done: !!bot.active,
       label: "Turn your bot on",
-      hint: "Starts in Practice Mode, with zero real money at risk until you switch.",
+      hint: "Starts in Practice Mode immediately, even without API keys.",
+      href: "/account",
+    },
+    {
+      done: creds.linked,
+      label: "Connect your CoinDCX or Binance account (for live trading)",
+      hint: "Trading on, withdrawals off. Encrypted safely.",
       href: "/account",
     },
   ];
@@ -301,16 +334,24 @@ export default async function DashboardPage() {
               </li>
             ))}
           </ol>
-          {creds.linked && !bot.active && (
+          {!bot.active && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-accent/5 px-4 py-3">
               <span className="text-xs text-dim">
-                Exchange connected! Launch your Practice Mode bot right here:
+                {creds.linked
+                  ? "Exchange connected! Launch your Practice Mode bot right here:"
+                  : "Launch your Practice Mode bot in 1 click without linking exchange keys:"}
               </span>
               <QuickStartButton hasStrategies={strategies.length > 0} />
             </div>
           )}
         </section>
       )}
+
+      <MarketRegimeRadar
+        regime={btcRegime}
+        rows={radarRows}
+        quoteLabel={quote}
+      />
 
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">

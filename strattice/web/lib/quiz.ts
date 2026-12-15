@@ -8,7 +8,9 @@ export type QuizKey =
   | "tsmom"
   | "momentum"
   | "vol_expansion"
-  | "supertrend";
+  | "supertrend"
+  | "smart_dca"
+  | "rebalance_basket";
 
 export type QuizOption = {
   label: string;

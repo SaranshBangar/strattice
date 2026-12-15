@@ -169,6 +169,20 @@ _PREFS_DDL = """create table if not exists notification_prefs (
 )"""
 _ALLOW_SHORTING_DDL = ("alter table notification_prefs add column allow_shorting "
                        "integer not null default 0")
+_BTC_FILTER_DDL = ("alter table notification_prefs add column btc_filter_enabled "
+                   "integer not null default 1")
+_WEBHOOK_SIGNALS_DDL = """create table if not exists webhook_signals (
+  id           text primary key,
+  user_id      text not null references user(id) on delete cascade,
+  market       text not null,
+  action       text not null,
+  source       text not null default 'tradingview',
+  note         text,
+  status       text not null default 'pending',
+  error        text,
+  created_at   integer not null,
+  processed_at integer
+)"""
 
 
 def _ignore_dup(db: D1, ddl: str) -> None:
@@ -180,21 +194,22 @@ def _ignore_dup(db: D1, ddl: str) -> None:
 
 
 def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
-    """Bot-on users with linked credentials (optionally filtered to one shard).
-    Each: {user_id, exchange, tier, live, allow_shorting, strategies[], api_key, secret}.
-    Credentials decrypted here (in memory). Users without creds or with corrupt rows are skipped."""
+    """Bot-on users eligible to run (optionally filtered to one shard).
+    Practice Mode (live=0) runs even without linked keys; Live Mode (live=1) requires keys.
+    Credentials decrypted in memory when present. Corrupt rows are skipped safely."""
     import crypto  # local import: only the supervisor path needs the master key
 
     sql = """select b.user_id, b.live, s.tier, s.status, s.period_end,
                     c.api_key_enc, c.secret_enc, c.exchange,
-                    coalesce(np.allow_shorting, 0) as allow_shorting
+                    coalesce(np.allow_shorting, 0) as allow_shorting,
+                    coalesce(np.btc_filter_enabled, 1) as btc_filter_enabled
              from bot_state b
              left join subscriptions s on s.user_id = b.user_id
              left join exchange_credentials c on c.user_id = b.user_id
              left join notification_prefs np on np.user_id = b.user_id
              where b.active = 1"""
     rows = None
-    for _ in range(4):
+    for _ in range(5):
         try:
             rows = db.query(sql)
             break
@@ -206,11 +221,16 @@ def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
                 db.query(_PREFS_DDL)
             elif "no such column" in msg and "allow_shorting" in msg:
                 _ignore_dup(db, _ALLOW_SHORTING_DDL)
+            elif "no such column" in msg and "btc_filter_enabled" in msg:
+                _ignore_dup(db, _BTC_FILTER_DDL)
             else:
                 raise
     if rows is None:
         rows = db.query(sql)
-    eligible = [r for r in rows if r.get("api_key_enc") and r.get("secret_enc")]
+    eligible = [
+        r for r in rows
+        if (not bool(r["live"])) or (r.get("api_key_enc") and r.get("secret_enc"))
+    ]
     if shard_total > 1:
         eligible = [
             r for r in eligible
@@ -259,31 +279,36 @@ def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
             continue
 
         cred_error: str | None = None
-        try:
-            api_key = crypto.decrypt(r["api_key_enc"])
-            secret = crypto.decrypt(r["secret_enc"])
-        except Exception as e:
-            now_m = time.monotonic()
-            with _state_lock:
-                last_log = _unreadable_logged.get(uid, -1e9)
-                should_log = (now_m - last_log) >= 3600.0
+        has_creds = bool(r.get("api_key_enc") and r.get("secret_enc"))
+        if has_creds:
+            try:
+                api_key = crypto.decrypt(r["api_key_enc"])
+                secret = crypto.decrypt(r["secret_enc"])
+            except Exception as e:
+                now_m = time.monotonic()
+                with _state_lock:
+                    last_log = _unreadable_logged.get(uid, -1e9)
+                    should_log = (now_m - last_log) >= 3600.0
+                    if should_log:
+                        _unreadable_logged[uid] = now_m
                 if should_log:
-                    _unreadable_logged[uid] = now_m
-            if should_log:
-                logging.getLogger("store").error(
-                    "unreadable credentials for user %s (live=%s): %s (%s)",
-                    uid[:8], bool(r["live"]), e, type(e).__name__,
-                )
-            if bool(r["live"]):
-                if should_log:
-                    try:
-                        heartbeat(db, uid, "Stored credentials or strategy config unreadable - please re-save in Account.")
-                    except Exception:
-                        pass
-                continue
+                    logging.getLogger("store").error(
+                        "unreadable credentials for user %s (live=%s): %s (%s)",
+                        uid[:8], bool(r["live"]), e, type(e).__name__,
+                    )
+                if bool(r["live"]):
+                    if should_log:
+                        try:
+                            heartbeat(db, uid, "Stored credentials or strategy config unreadable - please re-save in Account.")
+                        except Exception:
+                            pass
+                    continue
+                api_key = ""
+                secret = ""
+                cred_error = "Stored API keys unreadable - running Practice Mode only; re-save keys in Account before going live."
+        else:
             api_key = ""
             secret = ""
-            cred_error = "Stored API keys unreadable - running Practice Mode only; re-save keys in Account before going live."
 
         out.append({
             "user_id": uid,
@@ -291,6 +316,7 @@ def active_users(db: D1, shard_id: int = 0, shard_total: int = 1) -> list[dict]:
             "tier": _effective_tier(r),
             "live": bool(r["live"]),
             "allow_shorting": bool(r.get("allow_shorting")),
+            "btc_filter_enabled": bool(r.get("btc_filter_enabled", 1)),
             "strategies": strats,
             "api_key": api_key,
             "secret": secret,
@@ -1064,5 +1090,52 @@ def report_ops_error(
                 db.query(sql, params)
             except Exception:
                 pass
-    except Exception:
-        pass
+
+
+def fetch_pending_webhook_signals(db: D1, user_ids: list[str]) -> dict[str, list[dict]]:
+    """Fetch queued TradingView/webhook signals for active shard users."""
+    if not user_ids:
+        return {}
+    by_user: dict[str, list[dict]] = {}
+    stmts: list[tuple[str, list]] = []
+    for batch in _chunked(user_ids, 90):
+        ph = ",".join("?" for _ in batch)
+        stmts.append((
+            f"""select id, user_id, market, action, source, note, created_at
+               from webhook_signals
+               where status = 'pending' and user_id in ({ph})
+               order by created_at asc limit 50""",
+            list(batch),
+        ))
+    try:
+        results = db.batch(stmts)
+    except RuntimeError as e:
+        if "no such table: webhook_signals" not in str(e):
+            raise
+        db.query(_WEBHOOK_SIGNALS_DDL)
+        return {}
+    for rows in results:
+        for r in rows:
+            by_user.setdefault(str(r["user_id"]), []).append(dict(r))
+    return by_user
+
+
+def mark_webhook_signal(
+    db: D1,
+    signal_id: str,
+    status: str,
+    error: str | None = None,
+) -> None:
+    """Update a webhook_signals row after execution or rejection."""
+    now_s = int(time.time())
+    err_s = str(error)[:300] if error else None
+    try:
+        db.query(
+            """update webhook_signals
+               set status = ?, error = ?, processed_at = ?
+               where id = ? and status = 'pending'""",
+            [status, err_s, now_s, signal_id],
+        )
+    except RuntimeError as e:
+        if "no such table: webhook_signals" not in str(e):
+            raise

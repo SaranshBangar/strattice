@@ -21,12 +21,33 @@ import {
 import { CancelSubscription } from "@/components/CancelSubscription";
 import { ProPlanCards } from "@/components/ProPlanCards";
 import { ReferralCard } from "@/components/ReferralCard";
+import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 
 export const dynamic = "force-dynamic";
+
+const COMPARISON_ROWS: {
+  feature: string;
+  free: string | boolean;
+  pro: string | boolean;
+}[] = [
+  { feature: "Practice Mode (virtual ₹1,000 / $100 book)", free: true, pro: true },
+  { feature: "Zero-key start (test before linking exchange)", free: true, pro: true },
+  { feature: "Live market regime & signal radar", free: true, pro: true },
+  { feature: "Full dashboard, win-rate & CSV export", free: true, pro: true },
+  { feature: "Proven starter strategies (Bollinger & Donchian)", free: true, pro: true },
+  { feature: "Active strategy slots", free: "1 active", pro: "Unlimited" },
+  { feature: "Real Money live trading (CoinDCX & Binance)", free: false, pro: true },
+  { feature: "All 6 strategy templates (Grid, Smart DCA, Rebalance, Momentum)", free: false, pro: true },
+  { feature: "AI Forecast & Custom Strategy Builder", free: false, pro: true },
+  { feature: "TradingView Webhook execution", free: false, pro: true },
+  { feature: "India VDA Schedule & 1% TDS tax report", free: false, pro: true },
+];
 
 export default async function BillingPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
+
+  await bindReferralCookieIfPresent({ id: user.id, email: user.email });
 
   const [cookieStore, sub, referralSummary] = await Promise.all([
     cookies(),
@@ -128,38 +149,69 @@ export default async function BillingPage() {
                 : "Free accounts run Practice Mode with Bollinger Breakout, Donchian Trend, and 1 active strategy."}
           </p>
 
-          <div className="mt-5 grid gap-3 sm:grid-cols-2">
-            <div className="rounded-lg border border-white/10 bg-inset p-4">
-              <div className="flex items-center justify-between">
-                <span className="font-display text-sm font-semibold text-fg">
-                  Free
-                </span>
-                <span className="font-mono text-xs text-muted">₹0 / mo</span>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-muted">
-                <li>• Practice Mode (virtual paper trading)</li>
-                <li>• 2 starter templates (Bollinger &amp; Donchian)</li>
-                <li>• 1 active strategy slot</li>
-                <li>• Full analytics dashboard &amp; CSV export</li>
-              </ul>
-            </div>
-
-            <div className="rounded-lg border border-accent/35 bg-accent/5 p-4">
-              <div className="flex items-center justify-between">
-                <span className="font-display text-sm font-semibold text-fg">
-                  Pro
-                </span>
-                <span className="font-mono text-xs text-accent">
-                  ₹199/mo · ₹999/6m · ₹1,499/yr
-                </span>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-dim">
-                <li>• Real Money live execution (CoinDCX &amp; Binance)</li>
-                <li>• All 6 strategy templates + AI Forecast</li>
-                <li>• Custom Strategy Builder with live backtests</li>
-                <li>• Unlimited active strategies across markets</li>
-              </ul>
-            </div>
+          <div className="mt-5 overflow-x-auto rounded-lg border border-line bg-inset">
+            <table className="w-full min-w-[520px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-line bg-white/[0.03]">
+                  <th className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider text-faint">
+                    Feature
+                  </th>
+                  <th className="px-4 py-3 text-center font-display text-sm font-semibold text-fg">
+                    Free
+                    <span className="mt-0.5 block font-mono text-[11px] font-normal text-muted">
+                      ₹0 / mo
+                    </span>
+                  </th>
+                  <th className="bg-accent/10 px-4 py-3 text-center font-display text-sm font-semibold text-fg">
+                    Pro
+                    <span className="mt-0.5 block font-mono text-[11px] font-normal text-accent">
+                      From ₹125 / mo
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {COMPARISON_ROWS.map((row) => {
+                  const renderCell = (val: string | boolean, highlight = false) => {
+                    if (typeof val === "string") {
+                      return (
+                        <span
+                          className={`font-mono text-xs font-semibold ${highlight ? "text-accent" : "text-dim"}`}
+                        >
+                          {val}
+                        </span>
+                      );
+                    }
+                    return val ? (
+                      <span
+                        className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-gain/15 font-mono text-xs font-bold text-gain"
+                        aria-label="Included"
+                      >
+                        ✓
+                      </span>
+                    ) : (
+                      <span
+                        className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-loss/10 font-mono text-xs font-bold text-loss/80"
+                        aria-label="Not included"
+                      >
+                        ✗
+                      </span>
+                    );
+                  };
+                  return (
+                    <tr key={row.feature} className="hover:bg-white/[0.02]">
+                      <td className="px-4 py-2.5 text-dim">{row.feature}</td>
+                      <td className="px-4 py-2.5 text-center">
+                        {renderCell(row.free)}
+                      </td>
+                      <td className="bg-accent/[0.04] px-4 py-2.5 text-center">
+                        {renderCell(row.pro, true)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">

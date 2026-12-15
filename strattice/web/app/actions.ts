@@ -26,7 +26,13 @@ import {
   updateCouponAdmin,
   updateReferralSettingsAdmin,
 } from "@/lib/coupon-queries";
-import { clearOpsErrors } from "@/lib/ops";
+import { clearOpsErrors, dismissOpsError, logAdminAudit } from "@/lib/ops";
+import {
+  verifyExchangeCredentials,
+  type CredentialVerification,
+} from "@/lib/exchange-verify";
+import { rotateWebhookToken, setWebhookEnabled } from "@/lib/webhooks";
+import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 import {
   createPrepaidOrder,
   createSubscription,
@@ -86,7 +92,9 @@ import {
   type Exchange,
 } from "@/lib/exchanges";
 
-export async function saveCredentialsAction(formData: FormData) {
+export async function saveCredentialsAction(
+  formData: FormData,
+): Promise<{ verification: CredentialVerification }> {
   const user = await getUser();
   if (!user) throw new Error("unauthorized");
   const credLim = await rateLimitStore.consume(`creds:${user.id}`, {
@@ -127,6 +135,8 @@ export async function saveCredentialsAction(formData: FormData) {
   // so a first CoinDCX link keeps them as-is - including CoinDCX's own USDT pairs.
   if (switching || (!current.linked && exchange !== DEFAULT_EXCHANGE))
     await q.remapStrategyMarkets(user.id, exchange);
+  await bindReferralCookieIfPresent({ id: user.id, email: user.email });
+  const verification = await verifyExchangeCredentials(exchange, apiKey, secret);
   const mailLimit = await rateLimitStore.consume(`apikey-mail:${user.id}`, {
     window: 3600,
     max: 5,
@@ -141,6 +151,8 @@ export async function saveCredentialsAction(formData: FormData) {
   revalidatePath("/account");
   revalidatePath("/strategies");
   revalidatePath("/dashboard");
+  revalidatePath("/billing");
+  return { verification };
 }
 
 export async function removeCredentialsAction() {
@@ -391,11 +403,6 @@ export async function setBotAction(patch: {
   }
   if (patch.live)
     throw new Error("Enabling live trading requires confirmation.");
-  if (patch.active) {
-    const creds = await q.credentialsLinked(userId);
-    if (!creds.linked)
-      throw new Error("Link your exchange API keys before turning the bot on.");
-  }
   await q.setBotState(userId, {
     ...(patch.active !== undefined ? { active: patch.active } : {}),
     ...(patch.live !== undefined ? { live: false } : {}),
@@ -514,6 +521,30 @@ export async function setAllowShortingAction(allowed: boolean) {
   await q.setAllowShorting(userId, !!allowed);
   revalidatePath("/settings");
   revalidatePath("/strategies");
+}
+
+export async function setBtcFilterEnabledAction(enabled: boolean) {
+  const userId = await requireUserId();
+  await q.setBtcFilterEnabled(userId, !!enabled);
+  revalidatePath("/settings");
+  revalidatePath("/dashboard");
+}
+
+export async function rotateWebhookTokenAction(): Promise<{
+  token: string;
+  enabled: boolean;
+  lastUsedAt: number | null;
+}> {
+  const userId = await requireUserId();
+  const res = await rotateWebhookToken(userId);
+  revalidatePath("/settings");
+  return res;
+}
+
+export async function toggleWebhookEnabledAction(enabled: boolean) {
+  const userId = await requireUserId();
+  await setWebhookEnabled(userId, !!enabled);
+  revalidatePath("/settings");
 }
 
 export async function setStatWindowAction(statWindow: string) {
@@ -761,8 +792,21 @@ export async function cancelSubscriptionAction() {
 }
 
 // ---------- admin (owner-only) ----------
-export async function adminSetTierAction(userId: string, tier: string) {
+export async function adminInspectUserAction(
+  userId: string,
+): Promise<q.AdminUserDetail | null> {
   await requireAdmin();
+  if (
+    typeof userId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(userId.trim())
+  ) {
+    throw new Error("invalid user");
+  }
+  return q.getAdminUserDetail(userId.trim());
+}
+
+export async function adminSetTierAction(userId: string, tier: string) {
+  const admin = await requireAdmin();
   if (
     typeof userId !== "string" ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(userId.trim())
@@ -789,18 +833,24 @@ export async function adminSetTierAction(userId: string, tier: string) {
     await cancelSubscription(existing.cashfree_sub_id);
   }
   await q.adminSetTier(cleanId, target.dbTier, target.days);
+  await logAdminAudit(admin.email, "admin_set_tier", cleanId, {
+    tier: target.dbTier,
+    days: target.days,
+  });
   revalidatePath("/admin");
 }
 
 export async function adminDisableBotAction(userId: string) {
-  await requireAdmin();
+  const admin = await requireAdmin();
   if (
     typeof userId !== "string" ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(userId.trim())
   ) {
     throw new Error("invalid user");
   }
-  await q.adminDisableBot(userId.trim());
+  const cleanId = userId.trim();
+  await q.adminDisableBot(cleanId);
+  await logAdminAudit(admin.email, "admin_disable_bot", cleanId);
   revalidatePath("/admin");
 }
 
@@ -808,8 +858,9 @@ export async function adminGrantFoundingProAction(): Promise<{
   granted: number;
   totalUsers: number;
 }> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const res = await q.grantFoundingProToExistingUsers(FOUNDING_PRO_UNTIL_UNIX);
+  await logAdminAudit(admin.email, "admin_grant_founding_pro", null, res);
   revalidatePath("/admin");
   revalidatePath("/billing");
   revalidatePath("/strategies");
@@ -823,26 +874,29 @@ export async function adminGrantFoundingProAction(): Promise<{
 // loop polling so "start" can resume it) rather than kill the OS process. All three take
 // effect on the supervisor's next poll.
 export async function adminStartSupervisorAction() {
-  await requireAdmin();
+  const admin = await requireAdmin();
   await q.setSupervisorDesiredState("running");
+  await logAdminAudit(admin.email, "supervisor_start");
   revalidatePath("/admin");
 }
 
 export async function adminStopSupervisorAction() {
-  await requireAdmin();
+  const admin = await requireAdmin();
   await q.setSupervisorDesiredState("paused");
+  await logAdminAudit(admin.email, "supervisor_stop");
   revalidatePath("/admin");
 }
 
 export async function adminRestartSupervisorAction() {
-  await requireAdmin();
+  const admin = await requireAdmin();
   await q.requestSupervisorRestart();
+  await logAdminAudit(admin.email, "supervisor_restart");
   revalidatePath("/admin");
 }
 
 /** One-click onboarding helper: ensures at least one starter strategy is enabled
  *  (adding Bollinger Breakout on BTC if none exist) and turns the bot ON in safe
- *  Practice Mode (live=false). */
+ *  Practice Mode (live=false). Works even before exchange keys are linked. */
 export async function quickStartPracticeAction(): Promise<{
   addedStarter: boolean;
   exchangeLabel: string;
@@ -852,9 +906,6 @@ export async function quickStartPracticeAction(): Promise<{
     q.credentialsLinked(userId),
     q.listStrategies(userId),
   ]);
-  if (!creds.linked) {
-    throw new Error("Connect your CoinDCX or Binance account first.");
-  }
 
   let addedStarter = false;
   if (strategies.filter((s) => s.enabled).length === 0) {
@@ -878,7 +929,9 @@ export async function quickStartPracticeAction(): Promise<{
   revalidatePath("/dashboard");
   return {
     addedStarter,
-    exchangeLabel: EXCHANGE_META[creds.exchange].label,
+    exchangeLabel: creds.linked
+      ? EXCHANGE_META[creds.exchange].label
+      : "Practice Mode",
   };
 }
 
@@ -1102,6 +1155,11 @@ export async function adminSendMassEmailAction(
     provider: res.provider,
     sentBy: admin.email,
   });
+  await logAdminAudit(admin.email, "admin_mass_email", null, {
+    kind: content.kind,
+    matched: total,
+    delivered: res.delivered,
+  });
   revalidatePath("/admin");
   return {
     matched: total,
@@ -1318,8 +1376,12 @@ export async function adminToggleCouponAction(
   couponId: string,
   active: boolean,
 ): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   await toggleCouponActiveAdmin(couponId, !!active);
+  await logAdminAudit(admin.email, "admin_toggle_coupon", null, {
+    couponId,
+    active: !!active,
+  });
   revalidatePath("/admin");
   revalidatePath("/billing");
 }
@@ -1376,16 +1438,30 @@ export async function adminResolveReferralAction(
   referralId: string,
   decision: "approve" | "reject",
 ): Promise<{ ok: true; rewardedDays: number }> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const res = await resolveReferralAdmin(referralId, decision);
+  await logAdminAudit(admin.email, "admin_resolve_referral", null, {
+    referralId,
+    decision,
+    rewardedDays: res.rewardedDays,
+  });
   revalidatePath("/admin");
   revalidatePath("/billing");
   return res;
 }
 
 export async function clearOpsErrorsAction(): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   await clearOpsErrors();
+  await logAdminAudit(admin.email, "clear_ops_errors");
+  revalidatePath("/admin");
+}
+
+export async function dismissOpsErrorAction(id: string): Promise<void> {
+  const admin = await requireAdmin();
+  if (typeof id !== "string" || !id.trim()) return;
+  await dismissOpsError(id.trim());
+  await logAdminAudit(admin.email, "dismiss_ops_error", null, { id: id.trim() });
   revalidatePath("/admin");
 }
 

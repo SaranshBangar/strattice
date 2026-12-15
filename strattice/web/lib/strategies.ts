@@ -247,6 +247,37 @@ export const STRATEGY_META: Record<Template, StrategyMeta> = {
       "v9 deep re-test (Binance USDT 2017-2026 at Binance friction, CoinDCX INR 2021-2026 at India friction, BTC overlay on - both windows include the 2022 bear market): median CAGR 26.8% on Binance (10/12 coins positive) and 24.7% on CoinDCX (7/7 INR pairs positive).",
     ],
   },
+  smart_dca: {
+    label: "Smart DCA",
+    kind: "ACCUMULATION",
+    blurb:
+      "Accumulates on dips and oversold RSI pullbacks even during bear markets, then takes profit on overbought rallies.",
+    entry:
+      "Buys when price drops 5% below its 20-day average OR 14-day RSI reaches <= 38. Ignores the BTC 100-day pause filter so dip-buying stays active in bear markets.",
+    exit: "Sells when 14-day RSI reaches >= 72, or via an 18% take-profit or 12% hard stop.",
+    style:
+      "Bear and sideways dip accumulator. Stays active when trend strategies are waiting in cash.",
+    explain: [
+      "Trend strategies deliberately sit in cash during multi-month drawdowns while BTC is below its 100-day SMA. Smart DCA is built for traders who still want rule-based dip accumulation during bear and sideways phases.",
+      "Instead of buying blindly on a fixed calendar date, it waits for either a 5% pullback below the 20-day average or an oversold RSI reading (<= 38), and trims when momentum becomes overbought (RSI >= 72) or hits the 18% profit target.",
+      "Because it bypasses the portfolio BTC 100-day trend filter, keep position sizing conservative and monitor drawdowns if the broader market keeps trending lower.",
+    ],
+  },
+  rebalance_basket: {
+    label: "Rebalance Basket",
+    kind: "REBALANCE",
+    blurb:
+      "Buys below its 30-day anchor average and trims into strength above the band for range-bound markets.",
+    entry:
+      "Buys when price sits at least 6% below its 30-day SMA anchor. Bypasses the BTC 100-day filter so range rebalancing works in sideways markets.",
+    exit: "Sells when price rebounds at least 6% above its 30-day SMA anchor, or at a 12% protective hard stop.",
+    style:
+      "Mean-reverting range rebalancer built for sideways and choppy consolidation.",
+    explain: [
+      "When crypto trades sideways for months without a clear breakout, trend strategies stay flat. Rebalance Basket uses a 30-day moving anchor with symmetric +/-6% bands to buy weakness and sell strength.",
+      "The 12% band width clears CoinDCX's ~1.5% round-trip fee + TDS drag before taking a trim, while a 12% hard stop caps downside if a range breaks down sharply.",
+    ],
+  },
   rsi: {
     label: "RSI Reversion",
     backtestNetPct: -3.5,

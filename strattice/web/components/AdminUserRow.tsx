@@ -6,13 +6,14 @@ import { useRouter } from "next/navigation";
 import { Select } from "@/components/Select";
 import {
   adminDisableBotAction,
+  adminInspectUserAction,
   adminSendDirectEmailAction,
   adminSetTierAction,
   adminSetUserEmailSuppressionAction,
 } from "@/app/actions";
 import { STRATTICE_EMAIL_TEMPLATES } from "@/lib/email-admin";
 import { useToast } from "@/components/Toast";
-import type { AdminUser } from "@/lib/queries";
+import type { AdminUser, AdminUserDetail } from "@/lib/queries";
 
 const TIER_OPTS = [
   { value: "free", label: "Free" },
@@ -62,8 +63,32 @@ export function AdminUserRow({
   const [ctaLabel, setCtaLabel] = useState(STRATTICE_EMAIL_TEMPLATES[1].ctaLabel);
   const [ctaUrl, setCtaUrl] = useState(STRATTICE_EMAIL_TEMPLATES[1].ctaUrl);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [inspectOpen, setInspectOpen] = useState(false);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [detail, setDetail] = useState<AdminUserDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const toast = useToast();
+
+  async function toggleInspect() {
+    if (inspectOpen) {
+      setInspectOpen(false);
+      return;
+    }
+    setInspectOpen(true);
+    setInspectLoading(true);
+    try {
+      const res = await adminInspectUserAction(u.id);
+      setDetail(res);
+    } catch (e) {
+      toast(
+        e instanceof Error ? e.message : "Could not load user inspector.",
+        "error",
+      );
+      setInspectOpen(false);
+    } finally {
+      setInspectLoading(false);
+    }
+  }
 
   function apply(next: string) {
     const prev = tier;
@@ -177,8 +202,21 @@ export function AdminUserRow({
                 no broadcasts
               </span>
             )}
+            {u.last_error && (
+              <span
+                className="rounded-sm bg-loss/15 px-1.5 py-0.5 text-[10px] text-loss"
+                title={u.last_error}
+              >
+                error
+              </span>
+            )}
           </div>
-          {u.name && <div className="text-xs text-muted">{u.name}</div>}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            {u.name && <span>{u.name}</span>}
+            <span className="font-mono text-[10px] text-faint">
+              {u.strategy_count} {u.strategy_count === 1 ? "strategy" : "strategies"}
+            </span>
+          </div>
           {err && <div className="mt-0.5 text-xs text-loss">{err}</div>}
         </td>
         <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-muted">
@@ -186,7 +224,7 @@ export function AdminUserRow({
         </td>
         <td className="px-4 py-2.5">
           <span className={u.linked ? "text-xs text-gain" : "text-xs text-faint"}>
-            {u.linked ? "Linked" : "-"}
+            {u.linked ? (u.exchange ? u.exchange.toUpperCase() : "Linked") : "-"}
           </span>
         </td>
         <td className="whitespace-nowrap px-4 py-2.5">
@@ -249,6 +287,13 @@ export function AdminUserRow({
           <div className="inline-flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => void toggleInspect()}
+              className="rounded-md bg-white/5 px-2.5 py-1 text-xs font-medium text-dim transition-colors hover:bg-white/15 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {inspectOpen ? "Close" : "Inspect"}
+            </button>
+            <button
+              type="button"
               onClick={() => setEmailOpen((o) => !o)}
               className="rounded-md bg-white/5 px-2.5 py-1 text-xs font-medium text-dim transition-colors hover:bg-accent/15 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
@@ -287,6 +332,128 @@ export function AdminUserRow({
           </div>
         </td>
       </tr>
+      {inspectOpen && (
+        <tr className="bg-inset/50">
+          <td colSpan={7} className="px-4 py-4">
+            <div className="space-y-4 rounded-lg border border-line bg-panel p-4 text-xs">
+              {inspectLoading || !detail ? (
+                <div className="font-mono text-muted">Loading user details...</div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+                    <div>
+                      <span className="font-mono font-semibold text-fg">
+                        {detail.user.email}
+                      </span>
+                      <span className="ml-2 font-mono text-[10px] text-faint">
+                        id: {detail.user.id} · verified:{" "}
+                        {detail.user.emailVerified ? "yes" : "no"}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-muted">
+                      Credentials:{" "}
+                      {detail.credentials.linked ? (
+                        <span
+                          className={
+                            detail.credentials.cryptoHealth === "ok"
+                              ? "text-gain"
+                              : "text-loss"
+                          }
+                        >
+                          {detail.credentials.exchange} ({detail.credentials.cryptoHealth})
+                        </span>
+                      ) : (
+                        <span>not linked</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {detail.bot.last_error && (
+                    <div className="rounded border border-loss/30 bg-loss/10 px-3 py-2 font-mono text-[11px] text-loss">
+                      Bot error: {detail.bot.last_error}
+                    </div>
+                  )}
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div>
+                      <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-faint">
+                        Strategies ({detail.strategies.length})
+                      </div>
+                      {detail.strategies.length === 0 ? (
+                        <div className="text-faint">No strategies configured.</div>
+                      ) : (
+                        <div className="space-y-1">
+                          {detail.strategies.map((s) => (
+                            <div
+                              key={s.id}
+                              className="flex items-center justify-between rounded bg-inset px-2.5 py-1.5 font-mono text-[11px]"
+                            >
+                              <span>
+                                {s.template} · {s.market} (w={s.weight})
+                              </span>
+                              <span
+                                className={
+                                  s.enabled ? "text-gain" : "text-faint"
+                                }
+                              >
+                                {s.enabled ? "enabled" : "off"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-faint">
+                        Open positions ({detail.openPositions.length}) &amp; Recent trades (
+                        {detail.recentTrades.length})
+                      </div>
+                      {detail.openPositions.length > 0 && (
+                        <div className="mb-2 space-y-1">
+                          {detail.openPositions.map((p) => (
+                            <div
+                              key={`${p.strategy}:${p.market}`}
+                              className="flex items-center justify-between rounded bg-accent/10 px-2.5 py-1 font-mono text-[11px] text-fg"
+                            >
+                              <span>
+                                POS {p.market} ({p.strategy})
+                              </span>
+                              <span>
+                                qty {p.qty} @ {p.avg_price}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {detail.recentTrades.length === 0 ? (
+                        <div className="text-faint">No trades recorded.</div>
+                      ) : (
+                        <div className="max-h-36 space-y-1 overflow-y-auto">
+                          {detail.recentTrades.slice(0, 6).map((t, idx) => (
+                            <div
+                              key={`${t.ts}-${idx}`}
+                              className="flex items-center justify-between rounded bg-inset px-2.5 py-1 font-mono text-[10px] text-dim"
+                            >
+                              <span>
+                                {t.side.toUpperCase()} {t.market} ({t.strategy})
+                              </span>
+                              <span>
+                                {t.dry_run ? "paper" : "LIVE"} · {t.status} ·{" "}
+                                {t.ts.slice(0, 16)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
       {emailOpen && (
         <tr className="bg-inset/50">
           <td colSpan={7} className="px-4 py-4">

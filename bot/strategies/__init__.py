@@ -16,8 +16,10 @@ from .kama_trend import KamaTrend
 from .ma_crossover import MACrossover
 from .macd_trend import MacdTrend
 from .momentum import Momentum
+from .rebalance_basket import RebalanceBasket
 from .rsi import RSIMeanReversion
 from .sharpe_mom import SharpeMomentum
+from .smart_dca import SmartDCA
 from .squeeze_breakout import SqueezeBreakout
 from .supertrend import Supertrend
 from .trend_ensemble import TrendEnsemble
@@ -40,7 +42,9 @@ REGISTRY = {
     "macd_trend": MacdTrend,
     "rsi": RSIMeanReversion,
     "momentum": Momentum,
+    "rebalance_basket": RebalanceBasket,
     "sharpe_mom": SharpeMomentum,
+    "smart_dca": SmartDCA,
     "vol_expansion": VolExpansion,
     "fast_rsi": FastRSIReversion,
     "bb_reversion": BBReversion,

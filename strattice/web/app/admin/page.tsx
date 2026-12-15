@@ -18,41 +18,95 @@ import { AdminTabs } from "@/components/AdminTabs";
 import { AdminEmailService } from "@/components/AdminEmailService";
 import { AdminCouponService } from "@/components/AdminCouponService";
 import { AdminOpsService } from "@/components/AdminOpsService";
-import { getOpsOverview, isOpsHealthy } from "@/lib/ops";
+import { AdminActivationFunnel } from "@/components/AdminActivationFunnel";
+import { AdminHealthAlerts } from "@/components/AdminHealthAlerts";
+import { AdminBillingDiagnostics } from "@/components/AdminBillingDiagnostics";
+import { getOpsOverview, isOpsHealthy, listAdminAuditLogs } from "@/lib/ops";
+import { evaluateBtcRegime, evaluateStrategySignal } from "@/lib/signal-radar";
 
 export const dynamic = "force-dynamic";
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
+const USER_FILTER_OPTS: Array<{ value: q.AdminUserFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "errors", label: "Errors" },
+  { value: "active", label: "Active" },
+  { value: "live", label: "Live" },
+  { value: "no_keys", label: "No keys" },
+  { value: "no_strategies", label: "0 strategies" },
+  { value: "expiring_7d", label: "Expiring 7d" },
+];
+
 export default async function AdminPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; page?: string }>;
+  searchParams: Promise<{ q?: string; page?: string; filter?: string }>;
 }) {
   const user = await getUser();
   if (!user) redirect("/sign-in");
   if (!user.emailVerified || !isAdmin(user.email)) redirect("/dashboard");
 
-  const { q: rawQ, page: rawPage } = await searchParams;
+  const { q: rawQ, page: rawPage, filter: rawFilter } = await searchParams;
   const search = (rawQ ?? "").trim().slice(0, 100);
+  const filter: q.AdminUserFilter = USER_FILTER_OPTS.some(
+    (o) => o.value === rawFilter,
+  )
+    ? (rawFilter as q.AdminUserFilter)
+    : "all";
   const parsedPage = Number(rawPage);
   const page = Number.isFinite(parsedPage)
     ? Math.min(10_000, Math.max(1, Math.trunc(parsedPage)))
     : 1;
   const serverNow = Date.now();
 
-  const [stats, list, supervisor, emailOverview, emailLogs, couponDashboard, opsOverview] =
-    await Promise.all([
-      q.adminStats(),
-      q.listUsersAdmin(search, page, 20),
-      q.getSupervisorStatus(),
-      getRedactedEmailOverview(),
-      q.listAdminEmailLogs(15),
-      getCouponAdminDashboard(),
-      getOpsOverview(),
-    ]);
+  const [
+    stats,
+    list,
+    supervisor,
+    emailOverview,
+    emailLogs,
+    couponDashboard,
+    opsOverview,
+    funnel,
+    billingDiag,
+    telemetry,
+    candlesByPair,
+    auditLogs,
+  ] = await Promise.all([
+    q.adminStats(),
+    q.listUsersAdmin(search, page, 20, filter),
+    q.getSupervisorStatus(),
+    getRedactedEmailOverview(),
+    q.listAdminEmailLogs(15),
+    getCouponAdminDashboard(),
+    getOpsOverview(),
+    q.getAdminActivationFunnel(),
+    q.getAdminBillingDiagnostics(),
+    q.getAdminExecutionTelemetry(),
+    q.getCachedMarketCandles(),
+    listAdminAuditLogs(25),
+  ]);
 
   const opsHealthy = isOpsHealthy(opsOverview, supervisor, serverNow);
+  const btcCandles =
+    candlesByPair["B-BTC_USDT"] ??
+    candlesByPair["BTC_USDT"] ??
+    Object.entries(candlesByPair).find(([k]) => /BTC/i.test(k))?.[1] ??
+    null;
+  const btcRegime = evaluateBtcRegime(btcCandles, true);
+  const opsMonitorSignals = [
+    ["bb_breakout", "B-BTC_USDT"],
+    ["donchian_trend", "B-BTC_USDT"],
+    ["smart_dca", "B-BTC_USDT"],
+    ["rebalance_basket", "B-ETH_USDT"],
+    ["momentum_rotation", "B-SOL_USDT"],
+    ["mean_reversion_grid", "B-BTC_USDT"],
+  ]
+    .filter(([, m]) => Boolean(candlesByPair[m]))
+    .map(([tpl, m]) =>
+      evaluateStrategySignal(tpl, m, candlesByPair[m], null, btcRegime.blocking),
+    );
 
   const mrr = Object.entries(stats.byTier).reduce(
     (sum, [tier, n]) =>
@@ -70,22 +124,60 @@ export default async function AdminPage({
       .map(([t, n]) => `${t} ${n}`)
       .join(" · ") || "none";
 
+  const filterHref = (f: q.AdminUserFilter) =>
+    `/admin?${new URLSearchParams({
+      ...(search ? { q: search } : {}),
+      ...(f !== "all" ? { filter: f } : {}),
+    })}`;
+
   const pageHref = (p: number) =>
-    `/admin?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(p) })}`;
+    `/admin?${new URLSearchParams({
+      ...(search ? { q: search } : {}),
+      ...(filter !== "all" ? { filter } : {}),
+      page: String(p),
+    })}`;
 
   const overviewContent = (
     <div className="space-y-6">
+      <AdminHealthAlerts
+        activeBots={stats.activeBots}
+        supervisor={supervisor}
+        funnel={funnel}
+        serverNow={serverNow}
+      />
+
       <SupervisorControls status={supervisor} serverNow={serverNow} />
+
+      <AdminActivationFunnel funnel={funnel} />
 
       <section className="card">
         <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
-            Users{" "}
-            <span className="ml-1 font-mono text-xs font-normal text-faint">
-              {list.total}
-            </span>
-          </h3>
+          <div>
+            <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
+              Users{" "}
+              <span className="ml-1 font-mono text-xs font-normal text-faint">
+                {list.total}
+              </span>
+            </h3>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {USER_FILTER_OPTS.map((opt) => (
+                <Link
+                  key={opt.value}
+                  href={filterHref(opt.value)}
+                  className={[
+                    "rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors",
+                    filter === opt.value
+                      ? "bg-accent/20 text-accent"
+                      : "bg-white/5 text-muted hover:bg-white/10 hover:text-fg",
+                  ].join(" ")}
+                >
+                  {opt.label}
+                </Link>
+              ))}
+            </div>
+          </div>
           <form method="GET" className="flex items-center gap-2">
+            {filter !== "all" && <input type="hidden" name="filter" value={filter} />}
             <div className="relative">
               <svg
                 viewBox="0 0 20 20"
@@ -178,6 +270,8 @@ export default async function AdminPage({
         )}
       </section>
 
+      <AdminBillingDiagnostics diag={billingDiag} />
+
       <p className="font-mono text-[11px] text-faint">
         Plan changes grant a 30-day, 6-month, or 1-year Pro window and take
         effect on the user&rsquo;s next dashboard load. Bot stops apply within
@@ -251,7 +345,14 @@ export default async function AdminPage({
           />
         }
         opsContent={
-          <AdminOpsService overview={opsOverview} serverNow={serverNow} />
+          <AdminOpsService
+            overview={opsOverview}
+            serverNow={serverNow}
+            btcRegime={btcRegime}
+            marketSignals={opsMonitorSignals}
+            telemetry={telemetry}
+            auditLogs={auditLogs}
+          />
         }
       />
     </div>

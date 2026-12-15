@@ -42,6 +42,7 @@ from bot import (  # noqa: E402
     candles as bot_candles,
     engine as bot_engine,
     feeds as bot_feeds,
+    sizing as bot_sizing,
     tenant as bot_tenant,
 )
 from bot.client import ExchangeError, make_client, signed_proxies_from_env  # noqa: E402
@@ -519,6 +520,76 @@ def _prefetch_shared_candles(specs: list[tuple[str, dict, dict, Path, str, str]]
     return shared
 
 
+def _process_webhook_signals(
+    eng: bot_engine.Engine,
+    ex: str,
+    pending_signals: list[dict],
+    shared_candles: dict[tuple[str, str, str], list[dict] | None],
+) -> None:
+    if not pending_signals:
+        return
+    db_cli = _thread_db()
+    now_s = int(time.time())
+    for sig in pending_signals:
+        sid = str(sig["id"])
+        created = int(sig.get("created_at") or 0)
+        if created and now_s - created > 900:
+            store.mark_webhook_signal(db_cli, sid, "expired", "signal older than 15m")
+            continue
+        market = config_gen.market_for(ex, str(sig["market"]).upper())
+        action = str(sig["action"]).lower()
+        bars = shared_candles.get((ex, market, eng.interval))
+        price = float(bars[-1]["close"]) if bars else _mark_price(market, ex)
+        if price is None or price <= 0:
+            store.mark_webhook_signal(db_cli, sid, "rejected", f"no price for {market}")
+            continue
+        strat_name = "webhook_tv"
+        candle_ts = created * 1000 if created else int(time.time() * 1000)
+        try:
+            if action == "buy":
+                pos_qty, _ = bot_audit.get_position(strat_name, market)
+                if pos_qty > 0:
+                    store.mark_webhook_signal(db_cli, sid, "rejected", "position already open")
+                    continue
+                qty = bot_sizing.target_qty(market, price, eng.client, sleeve_frac=0.25)
+                if qty <= 0:
+                    store.mark_webhook_signal(db_cli, sid, "rejected", "below min notional or balance")
+                    continue
+                res = eng.executor.place(
+                    strategy=strat_name, market=market, side="buy",
+                    qty=qty, price=price, candle_ts=candle_ts,
+                )
+            elif action == "sell":
+                target_strat = strat_name
+                pos_qty, _ = bot_audit.get_position(target_strat, market)
+                if pos_qty <= 0:
+                    for p in bot_audit.open_positions():
+                        if p["market"] == market and float(p["qty"]) > 0:
+                            target_strat = str(p["strategy"])
+                            pos_qty = float(p["qty"])
+                            break
+                if pos_qty <= 0:
+                    store.mark_webhook_signal(db_cli, sid, "rejected", f"no open position for {market}")
+                    continue
+                res = eng.executor.place(
+                    strategy=target_strat, market=market, side="sell",
+                    qty=pos_qty, price=price, candle_ts=candle_ts,
+                )
+            else:
+                store.mark_webhook_signal(db_cli, sid, "rejected", f"unknown action {action}")
+                continue
+            st = str(res.get("status") or "")
+            if st in ("placed", "dry_run"):
+                store.mark_webhook_signal(db_cli, sid, "executed", None)
+            else:
+                store.mark_webhook_signal(
+                    db_cli, sid, "rejected",
+                    str(res.get("reason") or st or "order blocked"),
+                )
+        except Exception as e:
+            store.mark_webhook_signal(db_cli, sid, "rejected", scrub(str(e)))
+
+
 def _run_inproc_user(
     uid: str,
     u: dict,
@@ -528,6 +599,7 @@ def _run_inproc_user(
     h: str,
     shared_candles: dict[tuple[str, str, str], list[dict] | None],
     signal_memo: tuple[dict, threading.Lock],
+    pending_webhooks: list[dict] | None = None,
 ) -> tuple[str, Exception | None, tuple | None]:
     effective_live = _effective_live(u)
     ex = u.get("exchange") or "coindcx"
@@ -566,6 +638,8 @@ def _run_inproc_user(
                 entry["last_error"] = "halted by kill switch"
             else:
                 eng.run_once(shared_candles=shared_candles, signal_memo=signal_memo)
+                if pending_webhooks:
+                    _process_webhook_signals(eng, ex, pending_webhooks, shared_candles)
                 entry["last_error"] = None
             with bot_audit._tx() as con:
                 projected = _project_con(con, u, cfg["quote_currency"], cred_fp)
@@ -677,6 +751,7 @@ def _reconcile(conn) -> None:
             kill_switch_file=_kill_rel(uid),
             exchange=u.get("exchange"),
             allow_shorting=bool(u.get("allow_shorting", True)),
+            btc_filter_enabled=bool(u.get("btc_filter_enabled", True)),
         )
         effective_live = _effective_live(u)
         db_name = "bot_live.db" if effective_live else "bot_dry.db"
@@ -724,10 +799,20 @@ def _reconcile(conn) -> None:
             store.publish_market_candles(conn, shared_candles)
         except Exception as ce:
             print(f"[supervisor] candle cache publish failed: {scrub(str(ce))}", file=sys.stderr)
+        pending_webhooks_by_uid: dict[str, list[dict]] = {}
+        try:
+            pending_webhooks_by_uid = store.fetch_pending_webhook_signals(
+                conn, [uid for uid, _, _, _, _, _ in ready_specs]
+            )
+        except Exception as we:
+            print(f"[supervisor] webhook signal fetch failed: {scrub(str(we))}", file=sys.stderr)
         signal_memo: tuple[dict, threading.Lock] = ({}, threading.Lock())
         pool = _get_pool()
         futs = [
-            pool.submit(_run_inproc_user, uid, u, cfg, db, cred_fp, h, shared_candles, signal_memo)
+            pool.submit(
+                _run_inproc_user, uid, u, cfg, db, cred_fp, h,
+                shared_candles, signal_memo, pending_webhooks_by_uid.get(uid),
+            )
             for uid, u, cfg, db, cred_fp, h in ready_specs
         ]
         for fut in as_completed(futs):

@@ -15,6 +15,7 @@ import { GUARDRAILS } from "@/lib/risk";
 import { EXCHANGE_META } from "@/lib/exchanges";
 import { isPricingEnforced, isProTier } from "@/lib/pricing";
 import { GlossaryText } from "@/components/GlossaryText";
+import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,7 @@ export default async function AccountPage() {
     q.getBotState(user.id),
     q.listStrategies(user.id),
     q.effectiveTier(user.id),
+    bindReferralCookieIfPresent({ id: user.id, email: user.email }),
   ]);
   const enabledStrategies = strategies.filter((s) => s.enabled).length;
   const pro = isProTier(tier.name);
@@ -108,7 +110,7 @@ export default async function AccountPage() {
             <CredentialsForm linked={creds.linked} exchange={creds.exchange} />
           </section>
 
-          {creds.linked && (!bot.active || enabledStrategies === 0) && (
+          {(!bot.active || enabledStrategies === 0) && (
             <section className="card border border-accent/30 bg-accent/5 p-5">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
