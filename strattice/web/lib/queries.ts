@@ -1279,6 +1279,60 @@ export async function listUsersAdmin(
   };
 }
 
+export async function getAdminUserFilterCounts(
+  search = "",
+): Promise<Record<AdminUserFilter, number>> {
+  const cleanSearch = search.trim().slice(0, 100).toLowerCase();
+  const like = `%${escapeLike(cleanSearch)}%`;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expEnd = nowSec + 7 * 86_400;
+  try {
+    const row = await d1First<{
+      all_cnt: number;
+      errors_cnt: number;
+      active_cnt: number;
+      live_cnt: number;
+      no_keys_cnt: number;
+      no_strategies_cnt: number;
+      expiring_7d_cnt: number;
+    }>(
+      `select
+         count(*) as all_cnt,
+         coalesce(sum(case when b.last_error is not null and b.last_error != '' then 1 else 0 end), 0) as errors_cnt,
+         coalesce(sum(case when coalesce(b.active, 0) = 1 then 1 else 0 end), 0) as active_cnt,
+         coalesce(sum(case when coalesce(b.active, 0) = 1 and coalesce(b.live, 0) = 1 then 1 else 0 end), 0) as live_cnt,
+         coalesce(sum(case when c.user_id is null then 1 else 0 end), 0) as no_keys_cnt,
+         coalesce(sum(case when (select count(*) from user_strategies us where us.user_id = u.id and us.enabled = 1) = 0 then 1 else 0 end), 0) as no_strategies_cnt,
+         coalesce(sum(case when lower(coalesce(s.tier, 'free')) != 'free' and s.status = 'active' and s.period_end is not null and s.period_end between ? and ? then 1 else 0 end), 0) as expiring_7d_cnt
+       from user u
+       left join subscriptions s on s.user_id = u.id
+       left join bot_state b on b.user_id = u.id
+       left join exchange_credentials c on c.user_id = u.id
+       where lower(u.email) like ? escape '\\'`,
+      [nowSec, expEnd, like],
+    );
+    return {
+      all: Number(row?.all_cnt ?? 0),
+      errors: Number(row?.errors_cnt ?? 0),
+      active: Number(row?.active_cnt ?? 0),
+      live: Number(row?.live_cnt ?? 0),
+      no_keys: Number(row?.no_keys_cnt ?? 0),
+      no_strategies: Number(row?.no_strategies_cnt ?? 0),
+      expiring_7d: Number(row?.expiring_7d_cnt ?? 0),
+    };
+  } catch {
+    return {
+      all: 0,
+      errors: 0,
+      active: 0,
+      live: 0,
+      no_keys: 0,
+      no_strategies: 0,
+      expiring_7d: 0,
+    };
+  }
+}
+
 export interface AdminStats {
   users: number;
   paying: number;

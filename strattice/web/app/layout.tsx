@@ -9,6 +9,7 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
+import { MainContainer } from "@/components/MainContainer";
 import { ToastProvider } from "@/components/Toast";
 import { LearningModeProvider } from "@/components/LearningModeProvider";
 import { Walkthrough } from "@/components/Walkthrough";
@@ -123,9 +124,7 @@ export default function RootLayout({
           <LearningModeProvider>
           <Walkthrough />
           <Nav />
-          <main id="main" className="mx-auto max-w-5xl px-4 py-10">
-            {children}
-          </main>
+          <MainContainer>{children}</MainContainer>
           <footer className="mt-20 bg-inset/70">
             <div className="mx-auto max-w-5xl space-y-8 px-4 py-12">
               <div className="flex flex-wrap items-start justify-between gap-6">
