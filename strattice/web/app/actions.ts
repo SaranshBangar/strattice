@@ -94,15 +94,27 @@ import {
 
 export async function saveCredentialsAction(
   formData: FormData,
-): Promise<{ verification: CredentialVerification }> {
+): Promise<
+  | { ok: true; verification: CredentialVerification }
+  | { ok: false; error: string; unauthenticated?: boolean }
+> {
   const user = await getUser();
-  if (!user) throw new Error("unauthorized");
+  if (!user) {
+    return {
+      ok: false,
+      error: "Your session expired. Please sign in again to save your keys.",
+      unauthenticated: true,
+    };
+  }
   const credLim = await rateLimitStore.consume(`creds:${user.id}`, {
     window: 600,
     max: 15,
   });
   if (!credLim.allowed) {
-    throw new Error("Too many credential updates. Wait a few minutes before retrying.");
+    return {
+      ok: false,
+      error: "Too many credential updates. Wait a few minutes before retrying.",
+    };
   }
   const apiKey = String(formData.get("apiKey") || "").trim();
   const secret = String(formData.get("secret") || "").trim();
@@ -111,57 +123,90 @@ export async function saveCredentialsAction(
     .trim()
     .slice(0, 64);
   const exchangeRaw = String(formData.get("exchange") || DEFAULT_EXCHANGE);
-  if (!isExchange(exchangeRaw)) throw new Error("Choose CoinDCX or Binance.");
+  if (!isExchange(exchangeRaw)) {
+    return { ok: false, error: "Choose CoinDCX or Binance." };
+  }
   const exchange: Exchange = exchangeRaw;
-  if (!apiKey || !secret) throw new Error("API key and secret required");
-  if (apiKey.length > 256 || secret.length > 256)
-    throw new Error("That doesn't look like an exchange API key.");
-  const current = await q.credentialsLinked(user.id);
-  const switching = current.linked && current.exchange !== exchange;
-  if (switching) {
-    // The engine manages positions on ONE venue: a position opened on the old
-    // exchange can't be exited through the new one's keys, so refuse the switch
-    // until the book is flat - and drop back to DRY_RUN, so real-money trading on
-    // the new venue needs its own go-live confirmation.
-    const open = await q.openPositions(user.id);
-    if (open.length)
-      throw new Error(
-        `Close your ${open.length} open position${open.length === 1 ? "" : "s"} on ${EXCHANGE_META[current.exchange].label} before switching to ${EXCHANGE_META[exchange].label}.`,
+  if (!apiKey || !secret) {
+    return { ok: false, error: "API key and secret required" };
+  }
+  if (apiKey.length > 256 || secret.length > 256) {
+    return { ok: false, error: "That doesn't look like an exchange API key." };
+  }
+  try {
+    const current = await q.credentialsLinked(user.id);
+    const switching = current.linked && current.exchange !== exchange;
+    if (switching) {
+      // The engine manages positions on ONE venue: a position opened on the old
+      // exchange can't be exited through the new one's keys, so refuse the switch
+      // until the book is flat - and drop back to DRY_RUN, so real-money trading on
+      // the new venue needs its own go-live confirmation.
+      const open = await q.openPositions(user.id);
+      if (open.length) {
+        return {
+          ok: false,
+          error: `Close your ${open.length} open position${open.length === 1 ? "" : "s"} on ${EXCHANGE_META[current.exchange].label} before switching to ${EXCHANGE_META[exchange].label}.`,
+        };
+      }
+      await q.setBotState(user.id, { live: false });
+    }
+    await q.saveCredentials(user.id, apiKey, secret, label, exchange);
+    // Strategies added before any key is linked are CoinDCX-shaped (the default venue),
+    // so a first CoinDCX link keeps them as-is - including CoinDCX's own USDT pairs.
+    if (switching || (!current.linked && exchange !== DEFAULT_EXCHANGE))
+      await q.remapStrategyMarkets(user.id, exchange);
+    await bindReferralCookieIfPresent({ id: user.id, email: user.email });
+    const verification = await verifyExchangeCredentials(exchange, apiKey, secret);
+    const mailLimit = await rateLimitStore.consume(`apikey-mail:${user.id}`, {
+      window: 3600,
+      max: 5,
+    });
+    if (mailLimit.allowed) {
+      await sendApiKeyEmail(
+        user.email,
+        label || "default",
+        EXCHANGE_META[exchange].label,
       );
-    await q.setBotState(user.id, { live: false });
+    }
+    revalidatePath("/account");
+    revalidatePath("/strategies");
+    revalidatePath("/dashboard");
+    revalidatePath("/billing");
+    return { ok: true, verification };
+  } catch (err) {
+    console.error("[saveCredentialsAction]", err);
+    return {
+      ok: false,
+      error: "Could not save API keys right now. Please try again.",
+    };
   }
-  await q.saveCredentials(user.id, apiKey, secret, label, exchange);
-  // Strategies added before any key is linked are CoinDCX-shaped (the default venue),
-  // so a first CoinDCX link keeps them as-is - including CoinDCX's own USDT pairs.
-  if (switching || (!current.linked && exchange !== DEFAULT_EXCHANGE))
-    await q.remapStrategyMarkets(user.id, exchange);
-  await bindReferralCookieIfPresent({ id: user.id, email: user.email });
-  const verification = await verifyExchangeCredentials(exchange, apiKey, secret);
-  const mailLimit = await rateLimitStore.consume(`apikey-mail:${user.id}`, {
-    window: 3600,
-    max: 5,
-  });
-  if (mailLimit.allowed) {
-    await sendApiKeyEmail(
-      user.email,
-      label || "default",
-      EXCHANGE_META[exchange].label,
-    );
-  }
-  revalidatePath("/account");
-  revalidatePath("/strategies");
-  revalidatePath("/dashboard");
-  revalidatePath("/billing");
-  return { verification };
 }
 
-export async function removeCredentialsAction() {
-  const userId = await requireUserId();
-  await q.setBotState(userId, { active: false, live: false });
-  await q.deleteCredentials(userId);
-  revalidatePath("/account");
-  revalidatePath("/strategies");
-  revalidatePath("/dashboard");
+export async function removeCredentialsAction(): Promise<
+  { ok: true } | { ok: false; error: string; unauthenticated?: boolean }
+> {
+  const user = await getUser();
+  if (!user) {
+    return {
+      ok: false,
+      error: "Your session expired. Please sign in again.",
+      unauthenticated: true,
+    };
+  }
+  try {
+    await q.setBotState(user.id, { active: false, live: false });
+    await q.deleteCredentials(user.id);
+    revalidatePath("/account");
+    revalidatePath("/strategies");
+    revalidatePath("/dashboard");
+    return { ok: true };
+  } catch (err) {
+    console.error("[removeCredentialsAction]", err);
+    return {
+      ok: false,
+      error: "Could not remove API keys right now. Please try again.",
+    };
+  }
 }
 
 // Validate + sanitize one (template, market, rawParams) into an insert-ready row.

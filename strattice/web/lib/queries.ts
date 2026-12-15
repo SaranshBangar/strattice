@@ -776,14 +776,22 @@ export async function saveCredentials(
        values (?,?,?,?,?)
        on conflict(user_id) do update set api_key_enc=excluded.api_key_enc,
          secret_enc=excluded.secret_enc, key_label=excluded.key_label,
-         exchange=excluded.exchange`,
+         exchange=excluded.exchange, created_at=datetime('now')`,
       [userId, k, s, label || "default", exchange],
     ),
   );
+  await d1Query(
+    "update bot_state set last_error = null, updated_at = datetime('now') where user_id = ?",
+    [userId],
+  ).catch(() => {});
 }
 
 export async function deleteCredentials(userId: string) {
   await d1Query("delete from exchange_credentials where user_id = ?", [userId]);
+  await d1Query(
+    "update bot_state set last_error = null, updated_at = datetime('now') where user_id = ?",
+    [userId],
+  ).catch(() => {});
 }
 
 /** Re-spell every saved strategy market for a new exchange after an exchange switch
