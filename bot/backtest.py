@@ -595,6 +595,9 @@ def _selftest_sizing() -> None:
         def min_notional(self, m):
             return 1.0
 
+        def round_qty(self, m, q):
+            return int(q * 1_000_000) / 1_000_000.0
+
     fc = _FakeClient()
     eq_o, free_o = sizing.equity, sizing.free_balance
     try:

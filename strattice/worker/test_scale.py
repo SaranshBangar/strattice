@@ -253,6 +253,106 @@ def test_active_users_sharding() -> None:
     assert len(set(seen)) == 100, "shards overlapped"
 
 
+def test_gateway_sql_error_raises_runtime_error_without_retry() -> None:
+    """Deterministic D1 Gateway HTTP 500 SQL errors raise RuntimeError on attempt 1."""
+    from unittest.mock import MagicMock
+
+    old_url = os.environ.get("D1_GATEWAY_URL")
+    old_tok = os.environ.get("D1_GATEWAY_TOKEN")
+    os.environ["D1_GATEWAY_URL"] = "https://gateway.example.workers.dev"
+    os.environ["D1_GATEWAY_TOKEN"] = "tok_test"
+    try:
+        db = store.D1()
+        resp = MagicMock()
+        resp.status_code = 500
+        resp.headers = {}
+        resp.json.return_value = {"success": False, "error": "D1_ERROR: no such column: p.dry_run"}
+        calls = []
+
+        def fake_post(url, **kw):
+            calls.append(url)
+            return resp
+
+        db._s.post = fake_post  # type: ignore[method-assign]
+        try:
+            db.query("select p.dry_run from positions p")
+        except RuntimeError as e:
+            assert "no such column: p.dry_run" in str(e), str(e)
+        else:
+            raise AssertionError("expected RuntimeError for deterministic D1 SQL error")
+        assert len(calls) == 1, f"expected 1 attempt without retry, got {len(calls)}"
+    finally:
+        if old_url is None:
+            os.environ.pop("D1_GATEWAY_URL", None)
+        else:
+            os.environ["D1_GATEWAY_URL"] = old_url
+        if old_tok is None:
+            os.environ.pop("D1_GATEWAY_TOKEN", None)
+        else:
+            os.environ["D1_GATEWAY_TOKEN"] = old_tok
+
+
+def test_active_users_unreadable_creds_dry_vs_live() -> None:
+    """Unreadable creds keep live=0 users running in Practice Mode while blocking live=1 users."""
+    bad_blob = base64.b64encode(b"\x00" * 40).decode()
+    bot_rows = [
+        {
+            "user_id": "dry_bad_creds",
+            "live": 0,
+            "tier": "pro",
+            "status": "active",
+            "period_end": int(time.time()) + 86400,
+            "api_key_enc": bad_blob,
+            "secret_enc": bad_blob,
+            "exchange": "coindcx",
+            "allow_shorting": 0,
+        },
+        {
+            "user_id": "live_bad_creds",
+            "live": 1,
+            "tier": "pro",
+            "status": "active",
+            "period_end": int(time.time()) + 86400,
+            "api_key_enc": bad_blob,
+            "secret_enc": bad_blob,
+            "exchange": "coindcx",
+            "allow_shorting": 0,
+        },
+    ]
+    strat_rows = [
+        {
+            "id": "s_dry",
+            "user_id": "dry_bad_creds",
+            "template": "bb_breakout",
+            "market": "I-BTC_INR",
+            "params": None,
+            "enabled": 1,
+            "weight": 1.0,
+        },
+        {
+            "id": "s_live",
+            "user_id": "live_bad_creds",
+            "template": "bb_breakout",
+            "market": "I-BTC_INR",
+            "params": None,
+            "enabled": 1,
+            "weight": 1.0,
+        },
+    ]
+    fake = _FakeD1({"bot_state": bot_rows, "strategies": strat_rows})
+    with store._state_lock:
+        store._unreadable_logged.pop("dry_bad_creds", None)
+        store._unreadable_logged.pop("live_bad_creds", None)
+    res = store.active_users(fake)
+    assert len(res) == 1, f"expected only dry_bad_creds returned, got {[u['user_id'] for u in res]}"
+    u = res[0]
+    assert u["user_id"] == "dry_bad_creds"
+    assert u["api_key"] == "" and u["secret"] == ""
+    assert u.get("cred_error"), f"expected non-empty cred_error, got {u.get('cred_error')!r}"
+    hb_calls = [c for c in fake.calls if "insert into bot_state" in c[0] and c[1][0] == "live_bad_creds"]
+    assert len(hb_calls) == 1, f"expected heartbeat error recorded for live_bad_creds, got {fake.calls}"
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="strattice_scale_test_") as td:
         tmp = Path(td)
@@ -261,6 +361,8 @@ def main() -> None:
         test_hold_signal_deduplication(tmp)
         test_batch_param_caps()
         test_active_users_sharding()
+        test_gateway_sql_error_raises_runtime_error_without_retry()
+        test_active_users_unreadable_creds_dry_vs_live()
     print("scale unit tests OK")
 
 

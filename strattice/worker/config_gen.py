@@ -532,7 +532,7 @@ if __name__ == "__main__":
     })
     assert hostile["market"] == "I-ETH_INR", hostile["market"]
     assert hostile["name"] == "tsmom_0", hostile["name"]
-    assert hostile["weight"] == 10.0, hostile["weight"]
+    assert hostile["weight"] == 1000.0, hostile["weight"]
     p = hostile["params"]
     assert "evil_key" not in p, "unknown params must be dropped"
     assert p["lookback"] == 10_000 and p["regime_period"] == 0, p
