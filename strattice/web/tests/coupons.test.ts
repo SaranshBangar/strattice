@@ -49,6 +49,7 @@ import {
   reservePromoForOrder,
   resolveReferralAdmin,
   settlePromoOnWebhookPayment,
+  trySettleReferralAfterTrade,
 } from "../lib/coupon-queries";
 
 function makeCouponFixture(overrides: Partial<CouponRow> = {}): CouponRow {
@@ -548,15 +549,36 @@ describe("SQLite integration: reservations, races, comped orders, and referrals"
       paidAmountInr: 849,
       eventTs: nowSec,
     });
-    expect(settlement1.referralRewarded?.referrerUserId).toBe("u_referrer");
-    expect(settlement1.referralRewarded?.bonusDays).toBe(30);
+    // Trade-after-key-link gate: buyer3 has not linked keys or traded yet, so reward stays pending!
+    expect(settlement1.referralRewarded).toBeNull();
+
+    // Even a trade recorded BEFORE keys were linked must NOT qualify.
+    await d1Query(
+      `insert into trades(id, user_id, client_order_id, strategy, market, side, qty, price, notional, status, dry_run, realized_pnl, tds, ts)
+       values ('tr_pre_key', 'u_buyer3', 'cid_pre', 'bb_breakout', 'I-BTC_INR', 'buy', 0.001, 5000000, 5000, 'dry_run', 1, 0, 0, '2020-01-01T00:00:00Z')`,
+    );
+    await d1Query(
+      `insert into exchange_credentials(user_id, api_key_enc, secret_enc, key_label, exchange, created_at)
+       values ('u_buyer3', 'enc_k', 'enc_s', 'default', 'coindcx', '2025-01-01 00:00:00')`,
+    );
+    const earlyTradeAttempt = await trySettleReferralAfterTrade("u_buyer3");
+    expect(earlyTradeAttempt.referralRewarded).toBeNull();
+
+    // Now buyer3 executes 1 trade AFTER linking keys -> referrer gets +30 Pro days!
+    await d1Query(
+      `insert into trades(id, user_id, client_order_id, strategy, market, side, qty, price, notional, status, dry_run, realized_pnl, tds, ts)
+       values ('tr_post_key', 'u_buyer3', 'cid_post', 'bb_breakout', 'I-BTC_INR', 'buy', 0.001, 5000000, 5000, 'dry_run', 1, 0, 0, '2025-01-02 00:00:00')`,
+    );
+    const settledAfterTrade = await trySettleReferralAfterTrade("u_buyer3");
+    expect(settledAfterTrade.referralRewarded?.referrerUserId).toBe("u_referrer");
+    expect(settledAfterTrade.referralRewarded?.bonusDays).toBe(30);
 
     // Referrer's existing AutoPay sub_id stayed intact AND period_end grew by 30 days.
     const postRefSub = await q.getSubscription("u_referrer");
     expect(postRefSub?.cashfree_sub_id).toBe("sub_existing_mandate");
     expect(postRefSub?.period_end).toBe(nowSec + 40 * 86400);
 
-    // Replay of webhook settlement never double-credits referrer.
+    // Replay of webhook settlement or repeat trade settlement never double-credits referrer.
     const settlement2 = await settlePromoOnWebhookPayment({
       orderId: "ord_ref_paid_1",
       userId: "u_buyer3",
@@ -564,6 +586,8 @@ describe("SQLite integration: reservations, races, comped orders, and referrals"
       eventTs: nowSec,
     });
     expect(settlement2.referralRewarded).toBeNull();
+    const tradeReplay = await trySettleReferralAfterTrade("u_buyer3");
+    expect(tradeReplay.referralRewarded).toBeNull();
     const afterReplaySub = await q.getSubscription("u_referrer");
     expect(afterReplaySub?.period_end).toBe(nowSec + 40 * 86400);
 
@@ -614,6 +638,16 @@ describe("SQLite integration: reservations, races, comped orders, and referrals"
     expect(c1?.expected_amount_inr).toBe(169);
     const c2 = await q.claimPendingCheckout("ord_monthly_ref_1");
     expect(c2).toBeNull();
+
+    // User who already linked keys + placed a trade after key link settles immediately on payment!
+    await d1Query(
+      `insert into exchange_credentials(user_id, api_key_enc, secret_enc, key_label, exchange, created_at)
+       values ('u_monthly_ref', 'enc_k', 'enc_s', 'default', 'coindcx', '2025-01-01 00:00:00')`,
+    );
+    await d1Query(
+      `insert into trades(id, user_id, client_order_id, strategy, market, side, qty, price, notional, status, dry_run, realized_pnl, tds, ts)
+       values ('tr_monthly', 'u_monthly_ref', 'cid_monthly', 'bb_breakout', 'I-BTC_INR', 'buy', 0.001, 5000000, 5000, 'placed', 0, 0, 0, '2025-01-02 00:00:00')`,
+    );
 
     const mSettle = await settlePromoOnWebhookPayment({
       orderId: "ord_monthly_ref_1",

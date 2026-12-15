@@ -12,6 +12,8 @@ import {
   type ResolvedEmailConfig,
 } from "../lib/email";
 import { isOpsHealthy, type OpsOverview } from "../lib/ops";
+import { evaluateBtcRegime, evaluateStrategySignal } from "../lib/signal-radar";
+import { simulate, type Candle } from "../lib/strategy-sim";
 
 const PUBLIC_COINS_DIR = path.resolve(import.meta.dirname, "..", "public", "coins");
 
@@ -184,5 +186,55 @@ describe("stability & third-party independence", () => {
         nowMs,
       ),
     ).toBe(false);
+  });
+
+  it("evaluates BTC 100d regime filter, bypass strategies, and Smart DCA / Rebalance sims", () => {
+    // 110 daily candles trending downward (BTC below 100d SMA) followed by a rebound dip
+    const candles: Candle[] = Array.from({ length: 115 }, (_, i) => {
+      const base = i < 90 ? 100_000 : 80_000 - (i - 90) * 300;
+      return {
+        t: 1_700_000_000_000 + i * 86_400_000,
+        o: base,
+        h: base * 1.01,
+        l: base * 0.99,
+        c: base,
+        v: 1000,
+      };
+    });
+
+    const blockingRegime = evaluateBtcRegime(candles, true);
+    expect(blockingRegime.enabled).toBe(true);
+    expect(blockingRegime.blocking).toBe(true);
+
+    const offRegime = evaluateBtcRegime(candles, false);
+    expect(offRegime.enabled).toBe(false);
+    expect(offRegime.blocking).toBe(false);
+
+    const smartDcaSignal = evaluateStrategySignal(
+      "smart_dca",
+      "B-BTC_USDT",
+      candles,
+      null,
+      true,
+    );
+    expect(smartDcaSignal.bypassesBtcFilter).toBe(true);
+    expect(smartDcaSignal.blockedByBtc).toBe(false);
+
+    // Sinusoidal range candles produce closed trades for both bear/sideways strategies
+    const rangeCandles: Candle[] = Array.from({ length: 140 }, (_, i) => {
+      const price = 100 + Math.sin(i / 4) * 14;
+      return {
+        t: 1_700_000_000_000 + i * 86_400_000,
+        o: price,
+        h: price * 1.02,
+        l: price * 0.98,
+        c: price,
+        v: 500,
+      };
+    });
+    const dcaSim = simulate("smart_dca", rangeCandles);
+    const rebSim = simulate("rebalance_basket", rangeCandles);
+    expect(dcaSim.trades.length).toBeGreaterThan(0);
+    expect(rebSim.trades.length).toBeGreaterThan(0);
   });
 });

@@ -200,6 +200,21 @@ TEMPLATE_DEFAULTS: dict[str, dict] = {
         "atr_period": 14, "max_hold_bars": 0,
         "params": {},
     },
+    # Smart DCA: bear/sideways accumulation on dips or oversold RSI (bypasses BTC 100d filter).
+    "smart_dca": {
+        "market": "I-BTC_INR",
+        "stop_loss_pct": 0.12, "take_profit_pct": 0.18, "chandelier_k": 0.0,
+        "atr_period": 14, "max_hold_bars": 0,
+        "params": {"ma_period": 20, "dip_pct": 0.05, "rsi_period": 14,
+                   "rsi_buy": 38.0, "rsi_sell": 72.0, "expected_move_pct": 0.06},
+    },
+    # Rebalance Basket: buys below rolling anchor band and trims above band (bypasses BTC 100d filter).
+    "rebalance_basket": {
+        "market": "I-ETH_INR",
+        "stop_loss_pct": 0.12, "take_profit_pct": 0.0, "chandelier_k": 0.0,
+        "atr_period": 14, "max_hold_bars": 0,
+        "params": {"anchor_period": 30, "rebalance_band": 0.06, "expected_move_pct": 0.06},
+    },
 }
 
 
@@ -441,7 +456,8 @@ def market_for(exchange: str, market: str) -> str:
 
 
 def build_config(tier: str, requested: list[dict], *, kill_switch_file: str,
-                 exchange: str = "coindcx", allow_shorting: bool = True) -> dict:
+                 exchange: str = "coindcx", allow_shorting: bool = True,
+                 btc_filter_enabled: bool = True) -> dict:
     """Full config dict for a user. Applies tier caps via entitlements, sets trades/day,
     and the exchange profile (quote currency, friction, BTC overlay market)."""
     ex = normalize_exchange(exchange)
@@ -456,6 +472,7 @@ def build_config(tier: str, requested: list[dict], *, kill_switch_file: str,
     cfg["starting_equity"] = prof["starting_equity"]
     cfg["costs"] = dict(prof["costs"])
     cfg["portfolio"] = {"btc_regime_filter": {**_BASE["portfolio"]["btc_regime_filter"],
+                                              "enabled": bool(btc_filter_enabled),
                                               "market": prof["btc_market"]}}
     if ex == "binance":
         cfg["engine"] = {**_BASE["engine"], "feeds": {"binance_fallback": False,

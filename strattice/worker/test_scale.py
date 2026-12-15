@@ -353,6 +353,120 @@ def test_active_users_unreadable_creds_dry_vs_live() -> None:
     assert len(hb_calls) == 1, f"expected heartbeat error recorded for live_bad_creds, got {fake.calls}"
 
 
+def test_zero_key_practice_mode_and_btc_filter_toggle() -> None:
+    """live=0 users run without exchange credentials; live=1 users without keys stay skipped."""
+    bot_rows = [
+        {
+            "user_id": "dry_no_keys",
+            "live": 0,
+            "tier": "free",
+            "status": "active",
+            "period_end": None,
+            "api_key_enc": None,
+            "secret_enc": None,
+            "exchange": "coindcx",
+            "allow_shorting": 0,
+            "btc_filter_enabled": 0,
+        },
+        {
+            "user_id": "live_no_keys",
+            "live": 1,
+            "tier": "pro",
+            "status": "active",
+            "period_end": int(time.time()) + 86400,
+            "api_key_enc": None,
+            "secret_enc": None,
+            "exchange": "coindcx",
+            "allow_shorting": 0,
+            "btc_filter_enabled": 1,
+        },
+    ]
+    strat_rows = [
+        {
+            "id": "s_z1",
+            "user_id": "dry_no_keys",
+            "template": "smart_dca",
+            "market": "I-BTC_INR",
+            "params": None,
+            "enabled": 1,
+            "weight": 1.0,
+        },
+    ]
+    fake = _FakeD1({"bot_state": bot_rows, "strategies": strat_rows})
+    res = store.active_users(fake)
+    assert len(res) == 1, f"expected only dry_no_keys, got {[u['user_id'] for u in res]}"
+    u = res[0]
+    assert u["user_id"] == "dry_no_keys"
+    assert u["cred_error"] is None
+    assert u["btc_filter_enabled"] is False
+    cfg = config_gen.build_config(
+        u["tier"], u["strategies"], kill_switch_file="k",
+        exchange=u["exchange"], btc_filter_enabled=u["btc_filter_enabled"],
+    )
+    assert cfg["portfolio"]["btc_regime_filter"]["enabled"] is False
+    assert cfg["strategies"][0]["module"] == "smart_dca"
+
+
+def test_webhook_signal_execution(tmp: Path) -> None:
+    """Pending TradingView webhook signals execute buy/sell through Engine.executor."""
+    from unittest.mock import MagicMock, patch
+    import supervisor
+
+    now_ms = int(time.time() * 1000)
+    bar_ms = 86_400_000
+    base_ts = ((now_ms // bar_ms) - 40) * bar_ms
+    bars = [
+        {"time": base_ts + i * bar_ms, "open": 5000.0, "high": 5050.0,
+         "low": 4950.0, "close": 5000.0, "volume": 10.0}
+        for i in range(40)
+    ]
+
+    class _WebhookClient(_DummyPublicClient):
+        def round_qty(self, pair: str, qty: float) -> float:
+            return int(qty * 10000) / 10000.0
+
+        def min_notional(self, pair: str) -> float:
+            return 100.0
+
+        def min_quantity(self, pair: str) -> float:
+            return 0.0001
+
+    client = _WebhookClient(bars)
+    cfg = config_gen.build_config(
+        "pro",
+        [{"id": "s1", "template": "smart_dca", "market": "I-BTC_INR", "enabled": True, "weight": 1.0}],
+        kill_switch_file=str(tmp / "wh_kill"),
+        exchange="coindcx",
+    )
+    dbp = tmp / "wh_user.db"
+    shared = {("coindcx", "I-BTC_INR", "1d"): list(bars)}
+    marked: list[tuple[str, str, str | None]] = []
+
+    with patch.object(supervisor, "_thread_db", return_value=MagicMock()), \
+         patch.object(store, "mark_webhook_signal", side_effect=lambda db, sid, st, err=None: marked.append((sid, st, err))):
+        with tenant.use_tenant(tenant.TenantCtx(user_id="wh_u", cfg=cfg, db_path=dbp, live=False, exchange="coindcx")):
+            try:
+                audit.init()
+                eng = engine.Engine(cfg, client=client)
+                supervisor._process_webhook_signals(
+                    eng, "coindcx",
+                    [{"id": "sig_buy", "market": "I-BTC_INR", "action": "buy", "created_at": int(time.time())}],
+                    shared,
+                )
+                qty_after_buy, _ = audit.get_position("webhook_tv", "I-BTC_INR")
+                assert qty_after_buy > 0, f"expected open position after webhook buy, got {qty_after_buy}"
+                supervisor._process_webhook_signals(
+                    eng, "coindcx",
+                    [{"id": "sig_sell", "market": "I-BTC_INR", "action": "sell", "created_at": int(time.time())}],
+                    shared,
+                )
+                qty_after_sell, _ = audit.get_position("webhook_tv", "I-BTC_INR")
+                assert qty_after_sell == 0.0, f"expected flat after webhook sell, got {qty_after_sell}"
+            finally:
+                audit.close_tenant_db(dbp)
+    assert marked == [("sig_buy", "executed", None), ("sig_sell", "executed", None)], marked
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="strattice_scale_test_") as td:
         tmp = Path(td)
@@ -363,6 +477,8 @@ def main() -> None:
         test_active_users_sharding()
         test_gateway_sql_error_raises_runtime_error_without_retry()
         test_active_users_unreadable_creds_dry_vs_live()
+        test_zero_key_practice_mode_and_btc_filter_toggle()
+        test_webhook_signal_execution(tmp)
     print("scale unit tests OK")
 
 

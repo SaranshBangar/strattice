@@ -81,7 +81,7 @@ export default async function StrategiesPage() {
         />
       </div>
 
-      {/* Recurring buy (DCA): simulator only until the engine can run it live. */}
+      {/* Recurring buy (DCA) calendar simulator; live Smart DCA is available above. */}
       <section className="card min-w-0 overflow-hidden p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium text-fg">
@@ -91,7 +91,7 @@ export default async function StrategiesPage() {
             </span>
           </h2>
           <span className="rounded-md bg-accent/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-accent">
-            simulator only
+            live Smart DCA available above
           </span>
         </div>
         <DcaPreview exchange={creds.exchange} />

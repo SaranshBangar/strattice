@@ -960,6 +960,87 @@ export const TEMPLATE_CONFIG: Record<SimTemplate, TemplateConfig> = {
       },
     ],
   },
+  smart_dca: {
+    market: "I-BTC_INR",
+    exits: {
+      stopLossPct: 0.12,
+      takeProfitPct: 0.18,
+      chandelierK: 0,
+      atrPeriod: 14,
+      maxHoldBars: 0,
+    },
+    params: {
+      ma_period: 20,
+      dip_pct: 0.05,
+      rsi_period: 14,
+      rsi_buy: 38,
+      rsi_sell: 72,
+      expected_move_pct: 0.06,
+    },
+    editable: [
+      {
+        key: "ma_period",
+        label: "Average period (bars)",
+        min: 5,
+        max: 120,
+        step: 1,
+        int: true,
+      },
+      {
+        key: "dip_pct",
+        label: "Dip threshold (frac)",
+        min: 0.01,
+        max: 0.25,
+        step: 0.01,
+      },
+      {
+        key: "rsi_buy",
+        label: "Oversold RSI buy",
+        min: 15,
+        max: 50,
+        step: 1,
+      },
+      {
+        key: "rsi_sell",
+        label: "Overbought RSI sell",
+        min: 55,
+        max: 90,
+        step: 1,
+      },
+    ],
+  },
+  rebalance_basket: {
+    market: "I-ETH_INR",
+    exits: {
+      stopLossPct: 0.12,
+      takeProfitPct: 0,
+      chandelierK: 0,
+      atrPeriod: 14,
+      maxHoldBars: 0,
+    },
+    params: {
+      anchor_period: 30,
+      rebalance_band: 0.06,
+      expected_move_pct: 0.06,
+    },
+    editable: [
+      {
+        key: "anchor_period",
+        label: "Anchor SMA period (bars)",
+        min: 5,
+        max: 120,
+        step: 1,
+        int: true,
+      },
+      {
+        key: "rebalance_band",
+        label: "Rebalance band (frac)",
+        min: 0.02,
+        max: 0.25,
+        step: 0.01,
+      },
+    ],
+  },
 };
 
 // ---------- indicators (match bot/strategies/base.py exactly) ----------
@@ -1484,12 +1565,43 @@ const sharpeMomEntry: EntryFn = (candles, closes, end, p) => {
   return closes[end] >= windowHigh * (1 - near_high_frac); // not rolling over
 };
 
+const smartDcaEntry: EntryFn = (_candles, closes, end, p) => {
+  const { ma_period, dip_pct, rsi_period, rsi_buy } = p;
+  if (end + 1 < Math.max(ma_period + 1, rsi_period + 2)) return false;
+  const r = rsi(closes, end, rsi_period);
+  const ma = sma(closes, end, ma_period);
+  const dipHit = ma !== null && ma > 0 && closes[end] <= ma * (1 - dip_pct);
+  const rsiHit = r !== null && r <= rsi_buy;
+  return dipHit || rsiHit;
+};
+
+const smartDcaExit: EntryFn = (_candles, closes, end, p) => {
+  const r = rsi(closes, end, p.rsi_period);
+  return r !== null && r >= p.rsi_sell;
+};
+
+const rebalanceBasketEntry: EntryFn = (_candles, closes, end, p) => {
+  const { anchor_period, rebalance_band } = p;
+  if (end + 1 < anchor_period + 1) return false;
+  const anchor = sma(closes, end, anchor_period);
+  return anchor !== null && anchor > 0 && closes[end] <= anchor * (1 - rebalance_band);
+};
+
+const rebalanceBasketExit: EntryFn = (_candles, closes, end, p) => {
+  const { anchor_period, rebalance_band } = p;
+  if (end + 1 < anchor_period + 1) return false;
+  const anchor = sma(closes, end, anchor_period);
+  return anchor !== null && anchor > 0 && closes[end] >= anchor * (1 + rebalance_band);
+};
+
 // Exported so signal-level parity against bot/strategies/*.py can be scripted.
 export const ENTRY: Record<BuiltinTemplate, EntryFn> = {
   bb_breakout: bbBreakoutEntry,
   donchian_trend: donchianTrendEntry,
   tsmom: tsmomEntry,
   supertrend: supertrendEntry,
+  smart_dca: smartDcaEntry,
+  rebalance_basket: rebalanceBasketEntry,
   ma_crossover: maCrossoverEntry,
   rsi: rsiEntry,
   momentum: momentumEntry,
@@ -1511,6 +1623,8 @@ export const EXIT_SIGNAL: Partial<Record<BuiltinTemplate, EntryFn>> = {
   donchian_trend: donchianTrendExit,
   trend_regime: trendRegimeExit,
   ichimoku: ichimokuExit,
+  smart_dca: smartDcaExit,
+  rebalance_basket: rebalanceBasketExit,
 };
 
 // ---------- custom params: merge + validation ----------
@@ -2117,6 +2231,22 @@ export function overlays(
     case "rsi":
     case "fast_rsi":
       return [regime];
+    case "smart_dca":
+      return [
+        {
+          name: `Smart DCA SMA(${p.sma_period})`,
+          points: smaSeries(closes, p.sma_period),
+          role: "primary",
+        },
+      ];
+    case "rebalance_basket":
+      return [
+        {
+          name: `Baseline SMA(${p.baseline_period})`,
+          points: smaSeries(closes, p.baseline_period),
+          role: "primary",
+        },
+      ];
   }
 }
 

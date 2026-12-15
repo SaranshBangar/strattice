@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { d1Batch, d1Query } from "@/lib/d1";
 
+export interface AdminAuditLogRow {
+  id: string;
+  admin_email: string;
+  action: string;
+  target_user_id: string | null;
+  details_json: string | null;
+  created_at: number;
+}
+
 export interface OpsErrorRow {
   id: string;
   source: string;
@@ -81,6 +90,69 @@ export async function clearOpsErrors(): Promise<void> {
     await d1Query("delete from ops_errors");
   } catch (e) {
     if (!String(e).includes("no such table: ops_errors")) throw e;
+  }
+}
+
+export async function dismissOpsError(id: string): Promise<void> {
+  try {
+    await d1Query("delete from ops_errors where id = ?", [id]);
+  } catch (e) {
+    if (!String(e).includes("no such table: ops_errors")) throw e;
+  }
+}
+
+const ADMIN_AUDIT_DDL = `create table if not exists admin_audit_logs (
+  id             text primary key,
+  admin_email    text not null,
+  action         text not null,
+  target_user_id text,
+  details_json   text,
+  created_at     integer not null
+)`;
+
+export async function logAdminAudit(
+  adminEmail: string,
+  action: string,
+  targetUserId?: string | null,
+  details?: Record<string, unknown> | null,
+): Promise<void> {
+  const id = randomUUID();
+  const nowS = Math.floor(Date.now() / 1000);
+  const detailsJson = details ? JSON.stringify(details).slice(0, 1000) : null;
+  const sql =
+    "insert into admin_audit_logs(id, admin_email, action, target_user_id, details_json, created_at) values (?, ?, ?, ?, ?, ?)";
+  const params = [
+    id,
+    adminEmail.slice(0, 120),
+    action.slice(0, 80),
+    targetUserId ? targetUserId.slice(0, 128) : null,
+    detailsJson,
+    nowS,
+  ];
+  try {
+    await d1Query(sql, params);
+  } catch (e) {
+    if (String(e).includes("no such table: admin_audit_logs")) {
+      try {
+        await d1Query(ADMIN_AUDIT_DDL);
+        await d1Query(sql, params);
+      } catch {
+        // Never break admin operations if audit logging fails.
+      }
+    }
+  }
+}
+
+export async function listAdminAuditLogs(
+  limit = 25,
+): Promise<AdminAuditLogRow[]> {
+  try {
+    return await d1Query<AdminAuditLogRow>(
+      "select id, admin_email, action, target_user_id, details_json, created_at from admin_audit_logs order by created_at desc limit ?",
+      [Math.min(100, Math.max(1, limit))],
+    );
+  } catch {
+    return [];
   }
 }
 

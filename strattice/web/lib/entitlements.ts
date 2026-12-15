@@ -17,6 +17,8 @@ export const ACTIVE_TEMPLATES = [
   "momentum",
   "tsmom",
   "supertrend",
+  "smart_dca",
+  "rebalance_basket",
 ] as const;
 /** RETIRED templates. Mean reversion loses net of India friction at EVERY tested
  *  altitude; v9+ retired trend templates that failed or were trimmed from the core 6

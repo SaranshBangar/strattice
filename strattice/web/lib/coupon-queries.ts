@@ -443,26 +443,148 @@ export async function bindReferralFromCookie(args: {
   return true;
 }
 
+export async function hasQualifyingTradeAfterKeyLink(
+  userId: string,
+): Promise<boolean> {
+  try {
+    const row = await d1First<{ ok: number }>(
+      `select 1 as ok
+       from trades t
+       join exchange_credentials ec on ec.user_id = t.user_id
+       where t.user_id = ?
+         and t.status in ('placed', 'dry_run')
+         and datetime(t.ts) >= datetime(ec.created_at)
+       limit 1`,
+      [userId],
+    );
+    return !!row?.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function trySettleReferralAfterTrade(userId: string): Promise<{
+  referralRewarded: {
+    referrerUserId: string;
+    referrerEmail: string;
+    bonusDays: number;
+  } | null;
+}> {
+  await ensureCouponSchema();
+  const settings = await getReferralSettings();
+  if (!settings.enabled) {
+    return { referralRewarded: null };
+  }
+
+  const pendingRef = await d1First<{
+    id: string;
+    referrer_user_id: string;
+    referrer_bonus_days: number;
+    flagged: number;
+    qualifying_order_id: string | null;
+  }>(
+    `select id, referrer_user_id, referrer_bonus_days, flagged, qualifying_order_id
+     from referrals
+     where referred_user_id = ? and status = 'pending'`,
+    [userId],
+  );
+  if (!pendingRef || pendingRef.flagged) {
+    return { referralRewarded: null };
+  }
+
+  if (settings.minOrderInr > 0 && !pendingRef.qualifying_order_id) {
+    return { referralRewarded: null };
+  }
+
+  const tradedAfterKeys = await hasQualifyingTradeAfterKeyLink(userId);
+  if (!tradedAfterKeys) {
+    return { referralRewarded: null };
+  }
+
+  if (settings.maxRewardsPerReferrer > 0) {
+    const cnt = await d1First<{ n: number }>(
+      "select count(*) as n from referrals where referrer_user_id = ? and status = 'rewarded'",
+      [pendingRef.referrer_user_id],
+    );
+    if (Number(cnt?.n ?? 0) >= settings.maxRewardsPerReferrer) {
+      return { referralRewarded: null };
+    }
+  }
+
+  const payoutDays = Math.max(
+    0,
+    pendingRef.referrer_bonus_days || settings.referrerBonusDays,
+  );
+  const claimed = await d1Query<{
+    referrer_user_id: string;
+    referrer_bonus_days: number;
+  }>(
+    `update referrals
+     set status = 'rewarded',
+         referrer_bonus_days = ?,
+         rewarded_at = datetime('now')
+     where id = ? and status = 'pending'
+     returning referrer_user_id, referrer_bonus_days`,
+    [payoutDays, pendingRef.id],
+  );
+  if (!claimed[0]) {
+    return { referralRewarded: null };
+  }
+
+  if (payoutDays > 0) {
+    await extendProDays(claimed[0].referrer_user_id, payoutDays);
+  }
+  const refUser = await d1First<{ email: string }>(
+    "select email from user where id = ?",
+    [claimed[0].referrer_user_id],
+  );
+  return {
+    referralRewarded: {
+      referrerUserId: claimed[0].referrer_user_id,
+      referrerEmail: refUser?.email ?? "",
+      bonusDays: payoutDays,
+    },
+  };
+}
+
 export async function getUserReferralSummary(
   userId: string,
 ): Promise<UserReferralSummary> {
   await ensureCouponSchema();
-  const [code, settings, statsRow, friendRef] = await Promise.all([
-    getOrCreateReferralCode(userId),
-    getReferralSettings(),
-    d1First<{ pending: number; rewarded: number; days: number }>(
-      `select
-         coalesce(sum(case when status = 'pending' then 1 else 0 end), 0) as pending,
-         coalesce(sum(case when status = 'rewarded' then 1 else 0 end), 0) as rewarded,
-         coalesce(sum(case when status = 'rewarded' then referrer_bonus_days else 0 end), 0) as days
-       from referrals where referrer_user_id = ?`,
-      [userId],
-    ),
-    d1First<{ referral_code: string }>(
-      "select referral_code from referrals where referred_user_id = ? and status = 'pending'",
-      [userId],
-    ),
-  ]);
+
+  // Catch-up: settle if the user (or any of the user's pending invitees) already met
+  // both the paid-upgrade (when required) and trade-after-key-link gates.
+  await trySettleReferralAfterTrade(userId).catch(() => null);
+  const pendingInvitees = await d1Query<{ referred_user_id: string }>(
+    "select referred_user_id from referrals where referrer_user_id = ? and status = 'pending' and flagged = 0 limit 25",
+    [userId],
+  ).catch(() => []);
+  for (const inv of pendingInvitees) {
+    await trySettleReferralAfterTrade(inv.referred_user_id).catch(() => null);
+  }
+
+  const [code, settings, statsRow, friendRef, hasKeysRow, hasQualTrade] =
+    await Promise.all([
+      getOrCreateReferralCode(userId),
+      getReferralSettings(),
+      d1First<{ pending: number; rewarded: number; days: number }>(
+        `select
+           coalesce(sum(case when status = 'pending' then 1 else 0 end), 0) as pending,
+           coalesce(sum(case when status = 'rewarded' then 1 else 0 end), 0) as rewarded,
+           coalesce(sum(case when status = 'rewarded' then referrer_bonus_days else 0 end), 0) as days
+         from referrals where referrer_user_id = ?`,
+        [userId],
+      ),
+      d1First<{ referral_code: string; qualifying_order_id: string | null }>(
+        "select referral_code, qualifying_order_id from referrals where referred_user_id = ? and status = 'pending'",
+        [userId],
+      ),
+      d1First<{ ok: number }>(
+        "select 1 as ok from exchange_credentials where user_id = ?",
+        [userId],
+      ).catch(() => null),
+      hasQualifyingTradeAfterKeyLink(userId),
+    ]);
 
   let pendingFriendReferralCode: string | null = null;
   if (settings.enabled && friendRef?.referral_code) {
@@ -478,6 +600,13 @@ export async function getUserReferralSummary(
     rewardedCount: Number(statsRow?.rewarded ?? 0),
     earnedBonusDays: Number(statsRow?.days ?? 0),
     pendingFriendReferralCode,
+    friendQualification: friendRef
+      ? {
+          hasLinkedKeys: !!hasKeysRow?.ok,
+          hasQualifyingTrade: hasQualTrade,
+          hasQualifyingOrder: !!friendRef.qualifying_order_id,
+        }
+      : null,
   };
 }
 
@@ -1058,6 +1187,19 @@ export async function settlePromoOnWebhookPayment(args: {
        where id = ? and status = 'pending'`,
       [args.orderId, pendingRef.id],
     );
+    return { referralRewarded: null };
+  }
+
+  // Record qualifying order immediately, then enforce trade-after-key-link gate.
+  await d1Query(
+    `update referrals
+     set qualifying_order_id = coalesce(qualifying_order_id, ?)
+     where id = ? and status = 'pending'`,
+    [args.orderId, pendingRef.id],
+  );
+
+  const tradedAfterKeys = await hasQualifyingTradeAfterKeyLink(args.userId);
+  if (!tradedAfterKeys) {
     return { referralRewarded: null };
   }
 

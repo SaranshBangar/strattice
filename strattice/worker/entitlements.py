@@ -45,7 +45,7 @@ def is_pro_tier(tier: str | None) -> bool:
 # squeeze_breakout, sharpe_mom).
 ACTIVE_TEMPLATES = (
     "bb_breakout", "donchian_trend", "vol_expansion", "momentum", "tsmom",
-    "supertrend", "hf_forecast", "custom",
+    "supertrend", "smart_dca", "rebalance_basket", "hf_forecast", "custom",
 )
 RETIRED_TEMPLATES = ("rsi", "fast_rsi", "bb_reversion",
                      "ichimoku", "ma_crossover", "squeeze_breakout", "sharpe_mom",

@@ -8,7 +8,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import * as q from "@/lib/queries";
-import { isValidEmailAddress, sendTradeEmail } from "@/lib/email";
+import { trySettleReferralAfterTrade } from "@/lib/coupon-queries";
+import { isValidEmailAddress, sendBillingEmail, sendTradeEmail } from "@/lib/email";
 import { sendTradeTelegram } from "@/lib/telegram";
 import { rateLimit } from "@/lib/rate-limit";
 
@@ -87,6 +88,10 @@ export async function POST(req: Request) {
   const target = await q.getNotifyTarget(userId);
   if (!target) return NextResponse.json({ ok: true, ignored: "unknown user" });
 
+  // Attempt referral settlement if this executed fill is the user's qualifying post-key trade.
+  const refSettlement = await trySettleReferralAfterTrade(userId).catch(() => null);
+  const refReward = refSettlement?.referralRewarded ?? null;
+
   const [emailOk, tgRes] = await Promise.all([
     target.email_enabled && target.email
       ? sendTradeEmail(target.email, trade)
@@ -94,6 +99,18 @@ export async function POST(req: Request) {
     target.telegram_enabled && target.telegram_chat_id
       ? sendTradeTelegram(target.telegram_chat_id, trade)
       : Promise.resolve({ ok: false } as const),
+    refReward?.referrerEmail && refReward.bonusDays > 0
+      ? sendBillingEmail(
+          refReward.referrerEmail,
+          "active",
+          `Pro (+${refReward.bonusDays} referral bonus days)`,
+        ).catch(() => false)
+      : Promise.resolve(false),
   ]);
-  return NextResponse.json({ ok: true, email: emailOk, telegram: tgRes.ok });
+  return NextResponse.json({
+    ok: true,
+    email: emailOk,
+    telegram: tgRes.ok,
+    referralRewarded: Boolean(refReward),
+  });
 }

@@ -111,6 +111,11 @@ export interface UserReferralSummary {
   rewardedCount: number;
   earnedBonusDays: number;
   pendingFriendReferralCode: string | null;
+  friendQualification?: {
+    hasLinkedKeys: boolean;
+    hasQualifyingTrade: boolean;
+    hasQualifyingOrder: boolean;
+  } | null;
 }
 
 export interface CouponAdminDashboardData {

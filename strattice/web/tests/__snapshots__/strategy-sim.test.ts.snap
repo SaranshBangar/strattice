@@ -224,6 +224,42 @@ exports[`simulate snapshots (fixtureCandles(500, seed 42)) > momentum trades are
 }
 `;
 
+exports[`simulate snapshots (fixtureCandles(500, seed 42)) > rebalance_basket trades are stable 1`] = `
+{
+  "buyHoldPct": "144.56",
+  "closed": 4,
+  "exposurePct": "32.1",
+  "totalNetPct": "-26.41",
+  "trades": [
+    {
+      "entry": 130,
+      "exit": 217,
+      "netPct": "-1.22",
+      "reason": "signal",
+    },
+    {
+      "entry": 320,
+      "exit": 330,
+      "netPct": "-14.10",
+      "reason": "stop",
+    },
+    {
+      "entry": 331,
+      "exit": 352,
+      "netPct": "-14.31",
+      "reason": "stop",
+    },
+    {
+      "entry": 353,
+      "exit": 395,
+      "netPct": "1.20",
+      "reason": "signal",
+    },
+  ],
+  "wins": 1,
+}
+`;
+
 exports[`simulate snapshots (fixtureCandles(500, seed 42)) > rsi trades are stable 1`] = `
 {
   "buyHoldPct": "144.56",
@@ -262,6 +298,60 @@ exports[`simulate snapshots (fixtureCandles(500, seed 42)) > sharpe_mom trades a
     },
   ],
   "wins": 2,
+}
+`;
+
+exports[`simulate snapshots (fixtureCandles(500, seed 42)) > smart_dca trades are stable 1`] = `
+{
+  "buyHoldPct": "144.56",
+  "closed": 6,
+  "exposurePct": "31.9",
+  "totalNetPct": "-37.33",
+  "trades": [
+    {
+      "entry": 122,
+      "exit": 145,
+      "netPct": "-2.68",
+      "reason": "signal",
+    },
+    {
+      "entry": 170,
+      "exit": 216,
+      "netPct": "-0.92",
+      "reason": "signal",
+    },
+    {
+      "entry": 304,
+      "exit": 325,
+      "netPct": "-15.64",
+      "reason": "stop",
+    },
+    {
+      "entry": 326,
+      "exit": 339,
+      "netPct": "-13.53",
+      "reason": "stop",
+    },
+    {
+      "entry": 340,
+      "exit": 366,
+      "netPct": "-13.65",
+      "reason": "stop",
+    },
+    {
+      "entry": 367,
+      "exit": 386,
+      "netPct": "3.19",
+      "reason": "signal",
+    },
+    {
+      "entry": 489,
+      "exit": null,
+      "netPct": "0.98",
+      "reason": "open",
+    },
+  ],
+  "wins": 1,
 }
 `;
 

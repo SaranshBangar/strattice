@@ -5,6 +5,7 @@ import {
   saveCredentialsAction,
   removeCredentialsAction,
 } from "@/app/actions";
+import type { CredentialVerification } from "@/lib/exchange-verify";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
 import { EXCHANGES, EXCHANGE_META, type Exchange } from "@/lib/exchanges";
@@ -189,6 +190,8 @@ export function CredentialsForm({
   const [showForm, setShowForm] = useState(!linked);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [exchange, setExchange] = useState<Exchange>(linkedExchange);
+  const [verification, setVerification] =
+    useState<CredentialVerification | null>(null);
   const toast = useToast();
   const formRef = useRef<HTMLFormElement>(null);
   const router = useRouter();
@@ -209,14 +212,15 @@ export function CredentialsForm({
     fd.set("exchange", exchange);
     start(async () => {
       try {
-        await saveCredentialsAction(fd);
+        const res = await saveCredentialsAction(fd);
+        setVerification(res.verification);
         toast(
-          switching
-            ? `Switched to ${meta.label} (bot reset to Practice Mode for safety)`
-            : linked
-              ? "API keys replaced"
-              : `${meta.label} linked: next, pick a strategy and turn your bot on`,
-          "success",
+          res.verification.status === "invalid_key"
+            ? res.verification.message
+            : switching
+              ? `Switched to ${meta.label} (bot reset to Practice Mode for safety)`
+              : res.verification.message,
+          res.verification.status === "invalid_key" ? "error" : "success",
         );
         formRef.current?.reset();
         setShowForm(false);
@@ -244,6 +248,20 @@ export function CredentialsForm({
   if (linked && !showForm) {
     return (
       <div className="mt-4 space-y-3">
+        {verification && (
+          <div
+            className={[
+              "rounded-md border px-3 py-2 text-xs leading-relaxed",
+              verification.status === "verified"
+                ? "border-gain/30 bg-gain/10 text-gain"
+                : verification.status === "invalid_key"
+                  ? "border-loss/30 bg-loss/10 text-loss"
+                  : "border-warn/30 bg-warn/10 text-warn",
+            ].join(" ")}
+          >
+            {verification.message}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
