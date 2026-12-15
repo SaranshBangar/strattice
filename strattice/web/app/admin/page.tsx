@@ -18,7 +18,7 @@ import { AdminTabs } from "@/components/AdminTabs";
 import { AdminEmailService } from "@/components/AdminEmailService";
 import { AdminCouponService } from "@/components/AdminCouponService";
 import { AdminOpsService } from "@/components/AdminOpsService";
-import { getOpsOverview } from "@/lib/ops";
+import { getOpsOverview, isOpsHealthy } from "@/lib/ops";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +51,8 @@ export default async function AdminPage({
       getCouponAdminDashboard(),
       getOpsOverview(),
     ]);
+
+  const opsHealthy = isOpsHealthy(opsOverview, supervisor, serverNow);
 
   const mrr = Object.entries(stats.byTier).reduce(
     (sum, [tier, n]) =>
@@ -232,9 +234,8 @@ export default async function AdminPage({
       </div>
 
       <AdminTabs
-        emailConfigured={emailOverview.configured}
         activeCouponsCount={couponDashboard.kpis.activeCoupons}
-        opsErrorsCount={opsOverview.errors.length}
+        opsHealthy={opsHealthy}
         overviewContent={overviewContent}
         couponsContent={
           <AdminCouponService

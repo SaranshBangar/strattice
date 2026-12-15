@@ -11,6 +11,7 @@ import {
   sendOpsAlertEmail,
   type ResolvedEmailConfig,
 } from "../lib/email";
+import { isOpsHealthy, type OpsOverview } from "../lib/ops";
 
 const PUBLIC_COINS_DIR = path.resolve(import.meta.dirname, "..", "public", "coins");
 
@@ -81,5 +82,107 @@ describe("stability & third-party independence", () => {
     });
     expect(res.ok).toBe(false);
     expect(res.error).toContain("ADMIN_EMAIL");
+  });
+
+  it("computes ops health accurately from alerts, backups, supervisor heartbeat, and recent errors", () => {
+    const nowMs = 1_800_000_000_000;
+    const nowSec = Math.floor(nowMs / 1000);
+    const baseOverview: OpsOverview = {
+      errors: [
+        {
+          id: "old",
+          source: "supervisor",
+          level: "error",
+          message: "old timeout",
+          meta_json: null,
+          created_at: nowSec - 90_000,
+        },
+      ],
+      backups: [
+        {
+          id: "b1",
+          bucket: "strattice-backups",
+          object_key: "backups/d1.json",
+          bytes: 1024,
+          tables_json: "{}",
+          status: "ok",
+          error: null,
+          created_at: nowSec - 3600,
+        },
+      ],
+      alerts: [
+        {
+          key: "worker_heartbeat",
+          status: "ok",
+          fail_count: 0,
+          last_alert_at: 0,
+          last_message: "heartbeat fresh",
+          updated_at: nowSec - 30,
+        },
+      ],
+      fxUpdatedAt: nowSec - 60,
+      candlePairs: 14,
+      candleUpdatedAt: nowSec - 60,
+    };
+    const healthySup = {
+      desired_state: "running",
+      last_heartbeat: nowSec - 30,
+      last_error: null,
+    };
+
+    expect(isOpsHealthy(baseOverview, healthySup, nowMs)).toBe(true);
+    expect(
+      isOpsHealthy(
+        {
+          ...baseOverview,
+          alerts: [{ ...baseOverview.alerts[0], status: "down" }],
+        },
+        healthySup,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      isOpsHealthy(
+        {
+          ...baseOverview,
+          backups: [{ ...baseOverview.backups[0], status: "error" }],
+        },
+        healthySup,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      isOpsHealthy(
+        baseOverview,
+        { ...healthySup, last_heartbeat: nowSec - 300 },
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      isOpsHealthy(
+        baseOverview,
+        { desired_state: "paused", last_heartbeat: nowSec - 300, last_error: null },
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      isOpsHealthy(
+        {
+          ...baseOverview,
+          errors: [
+            {
+              id: "recent",
+              source: "worker",
+              level: "error",
+              message: "recent error",
+              meta_json: null,
+              created_at: nowSec - 600,
+            },
+          ],
+        },
+        healthySup,
+        nowMs,
+      ),
+    ).toBe(false);
   });
 });

@@ -84,6 +84,36 @@ export async function clearOpsErrors(): Promise<void> {
   }
 }
 
+export function isOpsHealthy(
+  overview: OpsOverview,
+  supervisor: {
+    desired_state: string;
+    last_heartbeat: number | null;
+    last_error: string | null;
+  },
+  serverNowMs: number,
+): boolean {
+  const nowSec = Math.floor(serverNowMs / 1000);
+  if (overview.alerts.some((a) => a.status !== "ok")) return false;
+  const latestBackup = overview.backups[0];
+  if (latestBackup && latestBackup.status !== "ok") return false;
+  const paused = supervisor.desired_state === "paused";
+  if (!paused) {
+    if (
+      supervisor.last_heartbeat == null ||
+      nowSec - supervisor.last_heartbeat > 240
+    ) {
+      return false;
+    }
+    if (supervisor.last_error) return false;
+  }
+  const hasRecentError = overview.errors.some(
+    (e) => e.level === "error" && nowSec - e.created_at < 86_400,
+  );
+  if (hasRecentError) return false;
+  return true;
+}
+
 export async function getOpsOverview(): Promise<OpsOverview> {
   try {
     const [errors, backups, alerts, fxRows, candleStats] = await d1Batch<unknown>([
