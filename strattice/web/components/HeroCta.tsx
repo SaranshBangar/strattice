@@ -15,7 +15,7 @@ export function HeroCta() {
         href={signedIn ? "/dashboard" : "/sign-up"}
         className="rounded-md bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        {signedIn ? "Go to dashboard" : "Get started free"}
+        {signedIn ? "Go to dashboard" : "Get started"}
       </Link>
       <Link
         href={signedIn ? "#features" : "/demo"}

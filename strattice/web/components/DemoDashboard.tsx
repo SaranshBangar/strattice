@@ -88,7 +88,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
           href="/sign-up"
           className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          Get yours free
+          Get started
         </Link>
       </div>
 
@@ -253,7 +253,7 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
             href="/sign-up"
             className="rounded-md bg-accent px-5 py-2.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            Get started free
+            Get started
           </Link>
           <Link
             href="/#learn"

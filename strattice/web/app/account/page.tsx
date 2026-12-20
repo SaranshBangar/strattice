@@ -13,7 +13,6 @@ import { QuickStartButton } from "@/components/QuickStartButton";
 import { TourButton } from "@/components/TourButton";
 import { GUARDRAILS } from "@/lib/risk";
 import { EXCHANGE_META } from "@/lib/exchanges";
-import { isPricingEnforced, isProTier } from "@/lib/pricing";
 import { GlossaryText } from "@/components/GlossaryText";
 import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 
@@ -31,16 +30,13 @@ export default async function AccountPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
 
-  const [creds, bot, strategies, tier] = await Promise.all([
+  const [creds, bot, strategies] = await Promise.all([
     q.credentialsLinked(user.id),
     q.getBotState(user.id),
     q.listStrategies(user.id),
-    q.effectiveTier(user.id),
     bindReferralCookieIfPresent({ id: user.id, email: user.email }),
   ]);
   const enabledStrategies = strategies.filter((s) => s.enabled).length;
-  const pro = isProTier(tier.name);
-  const enforced = isPricingEnforced();
   const hasCredError = /api key|credential|unreadable|re-save/i.test(
     bot.last_error ?? "",
   );
@@ -141,8 +137,6 @@ export default async function AccountPage() {
             linked={creds.linked}
             enabledStrategies={enabledStrategies}
             exchangeLabel={EXCHANGE_META[creds.exchange].label}
-            isPro={pro}
-            pricingEnforced={enforced}
           />
         </div>
 

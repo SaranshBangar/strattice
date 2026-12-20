@@ -103,7 +103,7 @@ export default function OgImage() {
         {/* Footer stat strip */}
         <div style={{ display: "flex", gap: 16 }}>
           {[
-            ["₹0", "free during early access"],
+            ["Non-custodial", "your keys, your exchange"],
             ["6", "strategy templates"],
             ["Practice Mode", "safe by default"],
           ].map(([n, label]) => (

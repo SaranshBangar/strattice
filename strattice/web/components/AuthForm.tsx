@@ -164,14 +164,6 @@ export function AuthForm({
           : "Welcome back to Strattice."}
       </p>
 
-      {validRef && (
-        <div className="mt-3 rounded-md border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-dim">
-          Invite applied:{" "}
-          <span className="font-mono font-semibold text-accent">{validRef}</span>
-          . Your referral discount activates when you upgrade to Pro.
-        </div>
-      )}
-
       <form onSubmit={submit} className="mt-5 space-y-4">
         {mode === "sign-up" && (
           <div className="space-y-1.5">

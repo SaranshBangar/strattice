@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { enqueueTradingViewSignal, resolveWebhookToken } from "@/lib/webhooks";
-import { isPricingEnforced, isProTier } from "@/lib/pricing";
 import { rateLimitStore } from "@/lib/rate-limit-store";
 
 export const runtime = "nodejs";
@@ -64,12 +63,6 @@ export async function POST(req: Request) {
   if (!resolved.enabled) {
     return NextResponse.json(
       { ok: false, error: "Webhook integration is paused in Settings" },
-      { status: 403 },
-    );
-  }
-  if (isPricingEnforced() && !isProTier(resolved.tier)) {
-    return NextResponse.json(
-      { ok: false, error: "TradingView webhooks require Strattice Pro" },
       { status: 403 },
     );
   }

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { FaqList } from "@/components/FaqList";
 import { HeroCta } from "@/components/HeroCta";
 import { JsonLd } from "@/components/JsonLd";
@@ -73,10 +72,6 @@ const FAQ: [string, string][] = [
     "Can I stop the bot anytime?",
     "Yes. Flip the switch on your Account page and new orders stop within a minute. Open trades keep their protective exits until they close.",
   ],
-  [
-    "How does pricing work?",
-    "Everything is free through December 2026. From 1 January 2027, Practice Mode with 2 starter templates and 1 active strategy stays free; Pro (₹199/mo, ₹999/6m, or ₹1,499/yr) unlocks live trading, all 6 templates + AI Forecast, the Custom Builder, and unlimited strategies. Early-access accounts get 1 year of Pro free.",
-  ],
 ];
 
 export default function Home() {
@@ -101,7 +96,7 @@ export default function Home() {
             Pick a strategy, watch it trade virtual money on real prices, and switch to live orders only when you are ready.
           </p>
           <HeroCta />
-          <p className="mt-4 font-mono text-[11px] uppercase tracking-wider text-faint">no card · withdrawals off · Practice Mode by default</p>
+          <p className="mt-4 font-mono text-[11px] uppercase tracking-wider text-faint">non-custodial · withdrawals off · Practice Mode by default</p>
           <a
             href="#learn"
             className="mt-3 inline-block text-sm text-dim underline decoration-line underline-offset-4 transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -211,62 +206,6 @@ export default function Home() {
             ))}
           </div>
         </Reveal>
-      </section>
-
-      <section id="pricing" className="scroll-mt-20">
-        <Reveal>
-          <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-            <h2 className="font-display text-2xl font-semibold tracking-tight">Pricing starting 1 January 2027</h2>
-            <span className="rounded-sm bg-accent/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-accent">
-              Early access · 1 yr Pro free
-            </span>
-          </div>
-        </Reveal>
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="card p-6">
-            <div className="flex items-baseline justify-between gap-2">
-              <h3 className="font-display text-xl font-semibold text-fg">Free</h3>
-              <span className="font-mono text-lg font-semibold text-fg">
-                ₹0 <span className="text-xs font-normal text-muted">/ forever</span>
-              </span>
-            </div>
-            <ul className="mt-4 space-y-2 text-sm text-dim">
-              <li>• Practice Mode on live market prices</li>
-              <li>• 2 starter templates (Bollinger Breakout &amp; Donchian Trend)</li>
-              <li>• 1 active strategy at a time</li>
-              <li>• Dashboard charts &amp; CSV export</li>
-            </ul>
-          </div>
-
-          <div className="card border-accent/40 p-6">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="font-display text-xl font-semibold text-fg">Pro</h3>
-                <span className="rounded-sm bg-accent/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">
-                  ₹999 / 6m · ₹1,499 / yr
-                </span>
-              </div>
-              <span className="font-mono text-lg font-semibold text-accent">
-                ₹199 <span className="text-xs font-normal text-muted">/ mo</span>
-              </span>
-            </div>
-            <ul className="mt-4 space-y-2 text-sm text-fg">
-              <li>• Live orders on CoinDCX &amp; Binance</li>
-              <li>• All 6 strategy templates + AI Forecast</li>
-              <li>• Custom Strategy Builder</li>
-              <li>• Unlimited active strategies</li>
-            </ul>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <Link
-                href="/billing"
-                className="inline-flex rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi"
-              >
-                View Pro plans
-              </Link>
-              <span className="text-xs text-muted">Free until 31 Dec 2026</span>
-            </div>
-          </div>
-        </div>
       </section>
 
       {/* Strategy quiz */}

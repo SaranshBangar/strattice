@@ -98,7 +98,6 @@ export function softwareApplicationSchema() {
       price: "0",
       priceCurrency: "INR",
       availability: "https://schema.org/InStock",
-      description: "Free during early access",
     },
     featureList: [
       "Backtest-proven strategy templates",
