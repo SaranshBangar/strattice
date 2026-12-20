@@ -1,0 +1,51 @@
+# Strattice
+
+> Strattice is a non-custodial automated crypto trading platform for CoinDCX and Binance. Users test daily-bar algorithmic strategies in Practice Mode with virtual money on live prices and switch to real-money execution on their own exchange account only when ready.
+
+## Overview
+
+- **Non-custodial architecture:** Funds stay in the user's own CoinDCX or Binance account. Exchange API keys are encrypted at rest with withdrawals turned off, so Strattice can submit spot orders but cannot withdraw funds.
+- **Practice Mode by default:** Every bot starts in paper trading using live market prices and virtual capital before any real money is placed at risk.
+- **One-click stop:** Turning the bot off stops new orders within a minute while keeping protective exits on open trades until they close.
+- **Daily-bar execution:** The live engine runs on 1d candles to avoid excessive churn and fee drag.
+- **India and global cost modeling:** Backtests and trade accounting include exchange fees, GST, and 1% TDS on CoinDCX INR markets, and exchange fees on Binance USDT markets.
+
+## Strategies
+
+All templates are long-only spot strategies tested on 2017-2026 Binance USDT and 2021-2026 CoinDCX INR daily candles net of exchange friction:
+
+- **Bollinger Breakout:** Enters on a close above the upper 20-day Bollinger band (2 standard deviations) and exits below the 20-day middle band with a 10% hard stop.
+- **Donchian Trend:** Channel breakout system that enters on a fresh 20-day high close and exits on a 10-day low close with a 10% hard stop.
+- **Volatility Expansion:** Trend-following breakout template tuned for expanding daily volatility ranges.
+- **Momentum Breakout:** Captures persistent upward thrusts with regime and confirmation filters plus ATR trailing exits.
+- **Time-Series Momentum (TSMOM):** Follows sustained multi-week positive trend strength with daily-close risk controls.
+- **Supertrend:** Follows trend flips derived from Average True Range bands.
+- **Smart DCA:** Automated dollar-cost averaging with disciplined scheduling and risk visibility.
+- **Rebalance Basket:** Maintains target weights across selected spot crypto assets.
+- **AI Forecast (experimental):** Server-side ML forecast template kept separate from standard rule-based simulations.
+- **Custom Visual Strategy Builder:** Lets users combine indicator entry conditions, configure protective exits, and backtest across multiple time windows.
+
+## Risk Controls and Disclosures
+
+- Hard stop-losses (7-10% on stock daily templates, up to 20% on custom strategies) checked on daily closes.
+- ATR chandelier trailing stops or fixed take-profit exits depending on the template.
+- 10% daily realized loss halt and strict daily trade cap.
+- Double-lock `GO LIVE` confirmation requiring a risk acknowledgement checkbox and typed `GO LIVE` phrase before real-money trading starts.
+- Strattice is a software tool, not financial, investment, legal, or tax advice. Crypto assets are volatile, automated strategies can lose money, daily-close stop-losses cannot prevent all losses (such as gaps or exchange outages), and users trade at their own risk. Past or simulated results never guarantee future returns.
+
+## Key Pages
+
+- Home: https://strattice.in/
+- Live Demo Dashboard: https://strattice.in/demo
+- Crypto & Algorithmic Trading Glossary: https://strattice.in/glossary
+- Terms of Service: https://strattice.in/terms
+- Privacy Policy: https://strattice.in/privacy
+
+## Official Links
+
+- GitHub Repository: https://github.com/SaranshBangar/strattice
+- GitHub Profile: https://github.com/SaranshBangar
+- LinkedIn Profile: https://www.linkedin.com/in/saransh-bangar/
+- LinkedIn Launch Post: https://lnkd.in/p/gbFZQp-P
+- X Profile: https://x.com/SaranshBangar
+- X Launch Post: https://x.com/SaranshBangar/status/2134634944324399350
