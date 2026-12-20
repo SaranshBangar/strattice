@@ -25,12 +25,6 @@ export function AdminActivationFunnel({ funnel }: { funnel: FunnelData }) {
       href: "/admin?filter=live",
       tone: "warn",
     },
-    {
-      label: "Paying Pro",
-      count: funnel.paying,
-      href: "/admin",
-      tone: "gain",
-    },
   ];
 
   return (
@@ -40,14 +34,14 @@ export function AdminActivationFunnel({ funnel }: { funnel: FunnelData }) {
           User activation funnel
         </h3>
         <span className="font-mono text-[11px] text-faint">
-          Overall paid conversion:{" "}
+          Active bot rate:{" "}
           {funnel.signedUp > 0
-            ? `${((funnel.paying / funnel.signedUp) * 100).toFixed(1)}%`
+            ? `${((funnel.botActive / funnel.signedUp) * 100).toFixed(1)}%`
             : "0%"}
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         {steps.map((s, idx) => {
           const pct = funnel.signedUp > 0 ? Math.round((s.count / base) * 100) : 0;
           const prev = idx > 0 ? steps[idx - 1].count : s.count;

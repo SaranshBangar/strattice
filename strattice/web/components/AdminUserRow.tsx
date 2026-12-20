@@ -1,6 +1,6 @@
 "use client";
-// One editable row in the admin user table. Tier changes and the bot kill-switch
-// call server actions that re-verify admin server-side.
+// One editable row in the admin user table. Bot kill-switch calls a server
+// action that re-verifies admin server-side.
 import { Fragment, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Select } from "@/components/Select";
@@ -8,19 +8,11 @@ import {
   adminDisableBotAction,
   adminInspectUserAction,
   adminSendDirectEmailAction,
-  adminSetTierAction,
   adminSetUserEmailSuppressionAction,
 } from "@/app/actions";
 import { STRATTICE_EMAIL_TEMPLATES } from "@/lib/email-admin";
 import { useToast } from "@/components/Toast";
 import type { AdminUser, AdminUserDetail } from "@/lib/queries";
-
-const TIER_OPTS = [
-  { value: "free", label: "Free" },
-  { value: "pro", label: "Pro" },
-  { value: "pro_6m", label: "Pro · 6m" },
-  { value: "pro_yearly", label: "Pro · 1 yr" },
-];
 
 function joined(v: number | null): string {
   if (!v) return "-";
@@ -32,11 +24,6 @@ function joined(v: number | null): string {
     timeZone: "Asia/Kolkata",
   });
 }
-function daysLeft(periodEnd: number | null, nowMs: number): string {
-  if (!periodEnd) return "";
-  const d = Math.ceil((periodEnd * 1000 - nowMs) / 86400000);
-  return d > 0 ? `${d}d left` : "expired";
-}
 
 export function AdminUserRow({
   u,
@@ -47,15 +34,13 @@ export function AdminUserRow({
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [tier, setTier] = useState(u.tier === "free" ? "free" : "pro");
   const [suppressed, setSuppressed] = useState(!!u.email_suppressed);
   const [confirmStop, setConfirmStop] = useState(false);
 
   useEffect(() => {
-    setTier(u.tier === "free" ? "free" : "pro");
     setSuppressed(!!u.email_suppressed);
     setConfirmStop(false);
-  }, [u.tier, u.email_suppressed, u.bot_active]);
+  }, [u.email_suppressed, u.bot_active]);
   const [emailOpen, setEmailOpen] = useState(false);
   const [tplId, setTplId] = useState(STRATTICE_EMAIL_TEMPLATES[1].id);
   const [subject, setSubject] = useState(STRATTICE_EMAIL_TEMPLATES[1].subject);
@@ -107,24 +92,6 @@ export function AdminUserRow({
     void toggleInspect();
   }
 
-  function apply(next: string) {
-    const prev = tier;
-    const normalized = next === "free" ? "free" : "pro";
-    const label = TIER_OPTS.find((o) => o.value === next)?.label ?? next;
-    setErr(null);
-    setTier(normalized);
-    start(async () => {
-      try {
-        await adminSetTierAction(u.id, next);
-        toast(`${u.email} set to ${label}`, "success");
-        router.refresh();
-      } catch (e: any) {
-        setErr(e?.message ?? "failed");
-        setTier(prev);
-        toast(e?.message ?? "Couldn't update plan", "error");
-      }
-    });
-  }
   function stopBot() {
     setErr(null);
     setConfirmStop(false);
@@ -139,8 +106,6 @@ export function AdminUserRow({
       }
     });
   }
-
-  const paid = tier !== "free";
 
   function chooseTemplate(id: string) {
     setTplId(id);
@@ -287,23 +252,6 @@ export function AdminUserRow({
         <td className="px-4 py-2.5 text-right font-mono tnum text-xs text-dim">
           {u.trades}
         </td>
-        <td className="px-4 py-2.5" data-no-row-toggle>
-          <div className="flex items-center gap-2">
-            <Select
-              size="sm"
-              ariaLabel={`Plan for ${u.email}`}
-              value={tier === "free" ? "free" : "pro"}
-              onChange={apply}
-              options={TIER_OPTS}
-              className="w-28"
-            />
-            {paid && (
-              <span className="whitespace-nowrap font-mono text-[10px] text-faint">
-                {daysLeft(u.period_end, serverNow)}
-              </span>
-            )}
-          </div>
-        </td>
         <td className="px-4 py-2.5 text-right" data-no-row-toggle>
           <div className="inline-flex items-center gap-1.5">
             <button
@@ -355,7 +303,7 @@ export function AdminUserRow({
       </tr>
       {inspectOpen && (
         <tr className="bg-inset/50">
-          <td colSpan={7} className="px-4 py-4">
+          <td colSpan={6} className="px-4 py-4">
             <div className="space-y-4 rounded-lg border border-line bg-panel p-4 text-xs">
               {inspectLoading || !detail ? (
                 <div className="font-mono text-muted">Loading user details...</div>
@@ -477,7 +425,7 @@ export function AdminUserRow({
       )}
       {emailOpen && (
         <tr className="bg-inset/50">
-          <td colSpan={7} className="px-4 py-4">
+          <td colSpan={6} className="px-4 py-4">
             <div className="space-y-3 rounded-lg border border-line bg-panel p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
