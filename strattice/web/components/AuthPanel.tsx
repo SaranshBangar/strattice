@@ -15,7 +15,7 @@ export function AuthPanel() {
       <div className="overflow-hidden card">
         <div className="px-4 py-2.5">
           <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
-            Safety guarantees
+            Account security
           </span>
         </div>
         <dl>

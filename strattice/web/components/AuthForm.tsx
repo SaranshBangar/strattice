@@ -280,6 +280,26 @@ export function AuthForm({
         </>
       )}
 
+      {mode === "sign-up" && (
+        <p className="mt-4 text-center text-xs leading-relaxed text-faint">
+          By creating an account, you agree to the{" "}
+          <Link
+            href="/terms"
+            className="text-muted underline-offset-2 hover:text-fg hover:underline"
+          >
+            Terms
+          </Link>{" "}
+          and{" "}
+          <Link
+            href="/privacy"
+            className="text-muted underline-offset-2 hover:text-fg hover:underline"
+          >
+            Privacy Policy
+          </Link>
+          . Strattice is not financial advice; you trade at your own risk.
+        </p>
+      )}
+
       <p className="mt-4 text-center text-sm text-muted">
         {mode === "sign-up" ? (
           <>
