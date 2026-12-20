@@ -30,6 +30,7 @@ export function BotControls({
   }, [initial.active, initial.live]);
   const [confirming, setConfirming] = useState(false);
   const [phrase, setPhrase] = useState("");
+  const [ackRisk, setAckRisk] = useState(false);
   const [pending, start] = useTransition();
   const toast = useToast();
 
@@ -71,6 +72,7 @@ export function BotControls({
         setLive(true);
         setConfirming(false);
         setPhrase("");
+        setAckRisk(false);
         toast("Live trading enabled", "success");
       } catch (e) {
         toast(
@@ -153,6 +155,7 @@ export function BotControls({
                 if (live) {
                   update({ live: false });
                   setConfirming(false);
+                  setAckRisk(false);
                 } else setConfirming(true);
               }}
               label="Toggle live trading"
@@ -196,6 +199,30 @@ export function BotControls({
                     : "Link your exchange API keys before going live."}
                 </p>
               )}
+              <label
+                htmlFor="go-live-ack"
+                className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-muted"
+              >
+                <input
+                  id="go-live-ack"
+                  type="checkbox"
+                  checked={ackRisk}
+                  onChange={(e) => setAckRisk(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border border-line bg-inset accent-warn focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warn"
+                />
+                <span>
+                  I understand Strattice is a software tool, not financial
+                  advice. Stop-losses run on daily closes and cannot prevent all
+                  losses, and I trade real money at my own risk under the{" "}
+                  <Link
+                    href="/terms"
+                    className="text-accent underline-offset-2 hover:underline"
+                  >
+                    Terms of Service
+                  </Link>
+                  .
+                </span>
+              </label>
               <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="go-live-phrase" className="sr-only">
                   Type {GO_LIVE_PHRASE} to confirm
@@ -215,6 +242,7 @@ export function BotControls({
                   disabled={
                     pending ||
                     !canGoLive ||
+                    !ackRisk ||
                     phrase.trim().toUpperCase() !== GO_LIVE_PHRASE
                   }
                   onClick={confirmGoLive}
@@ -228,6 +256,7 @@ export function BotControls({
                   onClick={() => {
                     setConfirming(false);
                     setPhrase("");
+                    setAckRisk(false);
                   }}
                   className="rounded-md bg-white/5 px-3 py-1.5 text-sm text-muted transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >

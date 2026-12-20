@@ -156,11 +156,12 @@ export default function RootLayout({
               </div>
               <div className="space-y-3">
                 <p className="max-w-3xl text-[11px] leading-relaxed text-faint">
-                  Crypto is volatile and automated strategies can lose money;
-                  past results never guarantee future returns. Strattice never
-                  holds funds: trades run directly on your CoinDCX or Binance
-                  account, paying normal exchange fees, GST, and TDS. Start in
-                  Practice Mode.
+                  Strattice is a software tool, not financial advice; you trade
+                  at your own risk. Crypto is volatile and automated strategies
+                  can lose money, and past results never guarantee future
+                  returns. Strattice never holds funds: trades run directly on
+                  your CoinDCX or Binance account, paying normal exchange fees,
+                  GST, and TDS. Start in Practice Mode.
                 </p>
                 <nav className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px]">
                   <Link
