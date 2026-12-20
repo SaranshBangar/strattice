@@ -46,7 +46,6 @@ import { CoinLogo } from "@/components/CoinLogo";
 import { StrategyPreview } from "@/components/StrategyPreview";
 import { BestStrategyFinder } from "@/components/BestStrategyFinder";
 import { GlossaryText } from "@/components/GlossaryText";
-import { StrategyAutoPick } from "@/components/StrategyAutoPick";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
 import { money } from "@/lib/dashboard-format";
@@ -671,16 +670,6 @@ export function StrategyManager({
           <span className="font-mono text-[11px] text-faint">
             {strategies.filter((s) => s.enabled).length} active · no cap
           </span>
-        </div>
-        {/* guided auto-selection: answer a few questions, get a recommended
-            set to add alongside - or in place of - the current strategies */}
-        <div className="px-4 pb-3">
-          <StrategyAutoPick
-            strategies={strategies}
-            breakdown={breakdown}
-            disabled={pending}
-            exchange={exchange}
-          />
         </div>
         {strategies.length === 0 ? (
           <div className="px-4 py-10 text-center text-sm text-muted">

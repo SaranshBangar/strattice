@@ -71,10 +71,10 @@ export default async function SettingsPage() {
             <p className="mt-1 text-xs text-muted">
               Hover definitions across pages, linked to the{" "}
               <Link
-                href="/strategies#learn"
+                href="/glossary"
                 className="text-accent underline-offset-2 hover:underline"
               >
-                Strategies glossary
+                Glossary
               </Link>
               .
             </p>

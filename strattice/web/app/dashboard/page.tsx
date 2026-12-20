@@ -14,7 +14,6 @@ import { InfoHint } from "@/components/InfoHint";
 import { DataTable, type Cell } from "@/components/DataTable";
 import { TradesTable, type Trade } from "@/components/TradesTable";
 import { PositionsTable, type Position } from "@/components/PositionsTable";
-import { PriceChart } from "@/components/PriceChart";
 import { ProToggle } from "@/components/ProToggle";
 import { QuickStartButton } from "@/components/QuickStartButton";
 import { RefreshButton } from "@/components/RefreshButton";
@@ -23,14 +22,11 @@ import { WinRateDonut } from "@/components/charts";
 import { DrawdownCard } from "@/components/DrawdownCard";
 import { PnlHistogramCard } from "@/components/PnlHistogramCard";
 import { strategyLabel, templateFromEngineName } from "@/lib/strategies";
-import { usdRate } from "@/lib/fx";
-import { currencySymbol } from "@/lib/currencies";
 import { marketLabel } from "@/lib/coins";
 import { CoinLogo } from "@/components/CoinLogo";
 import { fmt, money, shortTs, tsMs, xFractions } from "@/lib/dashboard-format";
 import { EXCHANGE_META } from "@/lib/exchanges";
 import { statWindow, windowSinceISO } from "@/lib/stat-window";
-import { Term } from "@/components/Term";
 import { MarketRegimeRadar } from "@/components/MarketRegimeRadar";
 import { evaluateBtcRegime, evaluateStrategySignal } from "@/lib/signal-radar";
 import { marketFor } from "@/lib/exchanges";
@@ -58,10 +54,8 @@ export default async function DashboardPage() {
   } = await q.getDashboardInitial(user.id, fy);
   const win = statWindow(prefs.statWindow);
   const sinceISO = windowSinceISO(win.hours);
-  const currency = prefs.currency;
-  const [{ series, daily }, rateRaw, candlesByPair] = await Promise.all([
+  const [{ series, daily }, candlesByPair] = await Promise.all([
     q.getDashboardSeries(user.id, sinceISO, win.days),
-    usdRate(currency),
     q.getCachedMarketCandles(),
     bindReferralCookieIfPresent({ id: user.id, email: user.email }),
   ]);
@@ -72,8 +66,6 @@ export default async function DashboardPage() {
   const exMeta = EXCHANGE_META[creds.exchange];
   const quote = exMeta.quote;
   const inr = (n: number) => money(n, quote);
-  const rate = rateRaw ?? 1;
-  const fx = { symbol: currencySymbol(currency), rate };
 
   const hbAge = bot.last_heartbeat
     ? Date.now() / 1000 - bot.last_heartbeat
@@ -82,7 +74,6 @@ export default async function DashboardPage() {
   const tradeRows = trades as unknown as Trade[];
   const equityVals = series.map((s) => s.equity);
   const decided = stats.wins + stats.losses;
-  const userMarkets = Array.from(new Set(strategies.map((s) => s.market)));
 
   // Bot status drives the page title's colour (the Bot stat card is gone).
   const botStatus = !bot.active ? "off" : healthy ? "running" : "stalled";
@@ -416,20 +407,8 @@ export default async function DashboardPage() {
           />
         </div>
       </div>
-      <p className="font-mono text-[11px] leading-relaxed text-faint">
-        P&amp;L is net of fees and GST.{" "}
-        {creds.exchange === "coindcx" ? (
-          <>
-            <Term k="TDS">TDS</Term> (1% on sells) is tracked separately.{" "}
-          </>
-        ) : null}
-        <Term k="win rate">Win rate</Term> counts closed sells. Book{" "}
-        <Term k="equity">equity</Term> starts at{" "}
-        {inr(creds.exchange === "binance" ? 100 : 1000)} paper cash (separate
-        from your {exMeta.label} wallet balance).
-      </p>
 
-      {/* Pro-view technical strip - hidden until "Pro view" is toggled on. */}
+      {/* Pro-view technical strip - hidden until "Advanced" is toggled on. */}
       <div className="hidden space-y-2 [html.pro_&]:block">
         <h2 className="font-mono text-[11px] uppercase tracking-wider text-faint">
           Technical metrics · last {daily.length}d
@@ -608,8 +587,6 @@ export default async function DashboardPage() {
         />
       </div>
 
-      <PriceChart markets={userMarkets} fx={fx} />
-
       <PositionsTable positions={positions as unknown as Position[]} />
 
       <Suspense
@@ -622,7 +599,8 @@ export default async function DashboardPage() {
         <TradesTable trades={tradeRows} />
       </Suspense>
 
-      {/* Tax ledger - LIVE sells only; paper trades are never tax events. */}
+      {/* Tax ledger - hidden until there is at least one live sell. */}
+      {tax.sells + (tax.usdt?.sells ?? 0) > 0 && (
       <section className="card">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <h3 className="font-display text-sm font-semibold tracking-tight text-dim">
@@ -631,22 +609,14 @@ export default async function DashboardPage() {
               India VDA
             </span>
           </h3>
-          {tax.sells + (tax.usdt?.sells ?? 0) > 0 && (
-            <a
-              href="/api/tax-report"
-              className="rounded-md bg-white/5 px-2.5 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              Download sell ledger (CSV)
-            </a>
-          )}
+          <a
+            href="/api/tax-report"
+            className="rounded-md bg-white/5 px-2.5 py-1.5 text-xs font-medium text-dim transition-colors hover:bg-white/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            Download sell ledger (CSV)
+          </a>
         </div>
-        {tax.sells + (tax.usdt?.sells ?? 0) === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted">
-            No real-money sells this financial year, so nothing is taxable yet.
-            Practice trades use virtual money and never create a tax liability.
-          </p>
-        ) : (
-          <>
+        <>
             {tax.sells > 0 && (
               <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 lg:grid-cols-5">
                 <Metric label="INR live sells" value={String(tax.sells)} />
@@ -698,9 +668,9 @@ export default async function DashboardPage() {
               TDS withheld under section 194S is a credit you claim when filing.
               The CSV lists every live sell with its quote currency for your records.
             </p>
-          </>
-        )}
+        </>
       </section>
+      )}
 
       {tradeRows.length >= 500 && (
         <p className="text-center font-mono text-[11px] text-faint">

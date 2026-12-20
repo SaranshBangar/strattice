@@ -2,11 +2,8 @@ import type { Metadata } from "next";
 import { FaqList } from "@/components/FaqList";
 import { HeroCta } from "@/components/HeroCta";
 import { JsonLd } from "@/components/JsonLd";
-import { LiveChart } from "@/components/LiveChart";
 import { Reveal } from "@/components/Reveal";
 import { StrategyDemo } from "@/components/StrategyDemo";
-import { StrategyQuiz } from "@/components/StrategyQuiz";
-import { Term } from "@/components/Term";
 import { STRATEGY_META } from "@/lib/strategies";
 import { faqPageSchema, softwareApplicationSchema } from "@/lib/seo";
 
@@ -128,43 +125,13 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Live tape - real trades streaming in, proof the market data is real */}
-      <Reveal>
-        <LiveChart />
-      </Reveal>
-
-      {/* Newcomer on-ramp: what algorithmic trading actually is, in plain
-          English, then an animated demo of one strategy doing its job. */}
+      {/* Interactive replay showing one strategy entering and exiting a trade. */}
       <section id="learn" className="scroll-mt-20">
         <Reveal>
-          <h2 className="font-display text-2xl font-semibold tracking-tight">What is algorithmic trading?</h2>
-        </Reveal>
-        <Reveal stagger>
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
-            <div className="card p-5">
-              <h3 className="font-display text-base font-semibold tracking-tight text-fg">Written rules</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                A <Term k="strategy">strategy</Term> buys when rule X triggers and sells on Y. You can run a <Term k="backtest">backtest</Term> across
-                years of candles first.
-              </p>
-            </div>
-            <div className="card p-5">
-              <h3 className="font-display text-base font-semibold tracking-tight text-fg">Runs 24/7</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                The bot checks daily candles, waits for a <Term k="signal">signal</Term>, and executes without manual screen watching.
-              </p>
-            </div>
-            <div className="card p-5">
-              <h3 className="font-display text-base font-semibold tracking-tight text-fg">Controls built in</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                Bots start in <Term k="paper trading">paper trading</Term> with a <Term k="stop-loss">stop-loss</Term> on every order while money
-                stays on your exchange.
-              </p>
-            </div>
-          </div>
+          <h2 className="font-display text-2xl font-semibold tracking-tight">See a strategy in action</h2>
         </Reveal>
         <Reveal>
-          <div className="mt-6">
+          <div className="mt-5">
             <StrategyDemo />
           </div>
         </Reveal>
@@ -205,18 +172,6 @@ export default function Home() {
               </div>
             ))}
           </div>
-        </Reveal>
-      </section>
-
-      {/* Strategy quiz */}
-      <section id="quiz" className="scroll-mt-20">
-        <Reveal>
-          <div className="mb-5">
-            <h2 className="font-display text-2xl font-semibold tracking-tight">Find a starting strategy</h2>
-          </div>
-        </Reveal>
-        <Reveal>
-          <StrategyQuiz />
         </Reveal>
       </section>
 
