@@ -74,7 +74,7 @@ export function Term({
     <>
       <Link
         ref={linkRef}
-        href={`/strategies#learn-${entry.slug}`}
+        href={`/glossary#learn-${entry.slug}`}
         aria-describedby={open ? tipId : undefined}
         onMouseEnter={show}
         onMouseLeave={hide}

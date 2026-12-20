@@ -167,7 +167,7 @@ export function Nav() {
                 {(
                   [
                     ["#templates", "Templates"],
-                    ["#costs", "Costs"],
+                    ["#features", "Features"],
                     ["#faq", "FAQ"],
                   ] as const
                 ).map(([href, label]) => (

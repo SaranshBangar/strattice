@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/session";
 
@@ -8,9 +9,6 @@ export const metadata: Metadata = {
 import * as q from "@/lib/queries";
 import { StrategyManager } from "@/components/StrategyManager";
 import { StrategyQuiz } from "@/components/StrategyQuiz";
-import { DcaPreview } from "@/components/DcaPreview";
-import { DCA_META } from "@/lib/strategies";
-import { CryptoGlossarySection } from "@/components/CryptoGlossarySection";
 
 export const dynamic = "force-dynamic";
 
@@ -32,12 +30,12 @@ export default async function StrategiesPage() {
           Strategies
         </h1>
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href="#learn"
+          <Link
+            href="/glossary"
             className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs text-accent transition-colors hover:bg-white/10"
           >
-            Learn terms ↓
-          </a>
+            Glossary →
+          </Link>
           <span className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs text-muted">
             100 trades/day
           </span>
@@ -60,24 +58,6 @@ export default async function StrategiesPage() {
           exchange={creds.exchange}
         />
       </div>
-
-      {/* Recurring buy (DCA) calendar simulator; live Smart DCA is available above. */}
-      <section className="card min-w-0 overflow-hidden p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-medium text-fg">
-            {DCA_META.label}
-            <span className="ml-2 rounded-sm bg-inset px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-faint">
-              {DCA_META.kind}
-            </span>
-          </h2>
-          <span className="rounded-md bg-accent/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-accent">
-            live Smart DCA available above
-          </span>
-        </div>
-        <DcaPreview exchange={creds.exchange} />
-      </section>
-
-      <CryptoGlossarySection />
     </div>
   );
 }

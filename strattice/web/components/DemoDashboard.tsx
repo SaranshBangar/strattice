@@ -17,7 +17,6 @@ import { InfoHint } from "@/components/InfoHint";
 import { DataTable, type Cell } from "@/components/DataTable";
 import { TradesTable } from "@/components/TradesTable";
 import { PositionsTable, type Position } from "@/components/PositionsTable";
-import { PriceChart } from "@/components/PriceChart";
 import { WinRateDonut } from "@/components/charts";
 import { strategyLabel } from "@/lib/strategies";
 import type { demoData } from "@/lib/demo-data";
@@ -66,11 +65,6 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
   const profitFactor = grossLoss ? grossWin / grossLoss : 0;
   const bestDay = dv.length ? Math.max(...dv) : 0;
   const worstDay = dv.length ? Math.min(...dv) : 0;
-
-  // Live Binance prices are USD-quoted; convert with usdRate, not inrRate.
-  const liveFx = fx.ready
-    ? { symbol: fx.symbol, rate: fx.usdRate }
-    : { symbol: "$", rate: 1 };
 
   return (
     <div className="space-y-6">
@@ -226,9 +220,6 @@ export function DemoDashboard({ data: d }: { data: ReturnType<typeof demoData> }
           empty="No closed trades yet."
         />
       </div>
-
-      {/* Live market data - the one real thing on this page */}
-      <PriceChart fx={liveFx} />
 
       <PositionsTable positions={d.positions as unknown as Position[]} />
 

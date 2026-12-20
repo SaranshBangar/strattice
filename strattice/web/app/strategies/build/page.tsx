@@ -34,7 +34,7 @@ export default async function BuildStrategyPage() {
           <Term k="candlestick">daily bar</Term> and preview across four{" "}
           <Term k="backtest">history windows</Term>.{" "}
           <Link
-            href="/strategies#learn"
+            href="/glossary"
             className="text-accent underline-offset-2 hover:underline"
           >
             Glossary →
