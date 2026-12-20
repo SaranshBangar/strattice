@@ -176,10 +176,7 @@ export default function Home() {
       </section>
 
       {/* FAQ */}
-      <section id="faq" className="scroll-mt-20 grid gap-10 lg:grid-cols-[0.8fr_1.2fr]">
-        <Reveal>
-          <h2 className="font-display text-2xl font-semibold tracking-tight">Common questions</h2>
-        </Reveal>
+      <section id="faq" className="scroll-mt-20">
         <Reveal>
           <FaqList items={FAQ} />
         </Reveal>

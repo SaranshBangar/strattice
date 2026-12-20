@@ -94,12 +94,12 @@ export function NotificationSettings({
   }
 
   return (
-    <section className="card p-5" data-tour="notifications">
+    <section className="card p-4" data-tour="notifications">
       <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
         Trade notifications
       </h2>
 
-      <div className="mt-4 space-y-4">
+      <div className="mt-3 space-y-3">
         {/* Email */}
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
