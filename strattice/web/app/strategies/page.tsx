@@ -10,7 +10,6 @@ import { StrategyManager } from "@/components/StrategyManager";
 import { StrategyQuiz } from "@/components/StrategyQuiz";
 import { DcaPreview } from "@/components/DcaPreview";
 import { DCA_META } from "@/lib/strategies";
-import { isPricingEnforced, isProTier } from "@/lib/pricing";
 import { CryptoGlossarySection } from "@/components/CryptoGlossarySection";
 
 export const dynamic = "force-dynamic";
@@ -19,16 +18,12 @@ export default async function StrategiesPage() {
   const user = await getUser();
   if (!user) redirect("/sign-in");
 
-  const [tier, strategies, breakdown, allowShorting, creds] = await Promise.all([
-    q.effectiveTier(user.id),
+  const [strategies, breakdown, allowShorting, creds] = await Promise.all([
     q.listStrategies(user.id),
     q.strategyBreakdown(user.id),
     q.getAllowShorting(user.id),
     q.credentialsLinked(user.id),
   ]);
-
-  const pro = isProTier(tier.name);
-  const enforced = isPricingEnforced();
 
   return (
     <div className="min-w-0 space-y-6">
@@ -44,21 +39,8 @@ export default async function StrategiesPage() {
             Learn terms ↓
           </a>
           <span className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs text-muted">
-            {tier.tradesPerDay} trades/day
+            100 trades/day
           </span>
-          {pro ? (
-            <span className="rounded-md bg-gain/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-gain">
-              pro · all unlocked
-            </span>
-          ) : !enforced ? (
-            <span className="rounded-md bg-accent/10 px-3 py-1 font-mono text-xs uppercase tracking-wider text-accent">
-              free preview · jan 1 launch
-            </span>
-          ) : (
-            <span className="rounded-md bg-white/5 px-3 py-1 font-mono text-xs uppercase tracking-wider text-muted">
-              free · 2 starter templates
-            </span>
-          )}
         </div>
       </div>
       {strategies.length === 0 && (
@@ -76,8 +58,6 @@ export default async function StrategiesPage() {
           breakdown={breakdown}
           allowShorting={allowShorting}
           exchange={creds.exchange}
-          isPro={pro}
-          pricingEnforced={enforced}
         />
       </div>
 

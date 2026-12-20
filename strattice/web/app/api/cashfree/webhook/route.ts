@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { NextResponse, after } from "next/server";
 import { cancelSubscription, verifyWebhook } from "@/lib/cashfree";
 import { resolveTier } from "@/lib/entitlements";
-import { PRO_PLANS, isProPlanId } from "@/lib/pricing";
+import { PRO_PLANS, isCheckoutEnabled, isProPlanId } from "@/lib/pricing";
 import * as q from "@/lib/queries";
 import {
   releasePromoOnWebhookFailure,
@@ -64,6 +64,9 @@ export async function POST(req: Request) {
       hasSig: Boolean(sig),
     }, "warn");
     return NextResponse.json({ error: "bad signature" }, { status: 401 });
+  }
+  if (!isCheckoutEnabled()) {
+    return NextResponse.json({ ok: true, dormant: true });
   }
 
   let body: any;

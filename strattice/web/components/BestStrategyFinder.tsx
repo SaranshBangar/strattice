@@ -6,7 +6,6 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import * as Accordion from "@radix-ui/react-accordion";
 import { ACTIVE_TEMPLATES, type ActiveTemplate } from "@/lib/entitlements";
-import { isFreeStarterTemplate } from "@/lib/pricing";
 import { STRATEGY_META } from "@/lib/strategies";
 import { simulate, FRICTION_PCT, type Candle } from "@/lib/strategy-sim";
 import { addStrategiesAction } from "@/app/actions";
@@ -125,8 +124,7 @@ export function BestStrategyFinder({
         throw new Error("Could not load daily candles for any coin. Try again.");
       }
       out.sort(compareRows);
-      const canAdd = (r: Row) =>
-        !pricingEnforced || isPro || isFreeStarterTemplate(r.template);
+      const canAdd = (_r: Row) => true;
       const best = out.find((r) => r.eligible && canAdd(r));
       setSel(best ? new Set([best.key]) : new Set());
       setRanDays(days);
@@ -410,10 +408,7 @@ export function BestStrategyFinder({
                           <tbody className="[&>tr:nth-child(odd)]:bg-white/[0.015]">
                             {group.items.map((r) => {
                               const checked = sel.has(r.key);
-                              const lockedPro =
-                                pricingEnforced &&
-                                !isPro &&
-                                !isFreeStarterTemplate(r.template);
+                              const lockedPro = false;
                               return (
                                 <tr
                                   key={r.key}

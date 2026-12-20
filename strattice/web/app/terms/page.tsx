@@ -75,8 +75,8 @@ export default function TermsPage() {
 
       <H>8. Fees</H>
       <P>
-        Strattice is free during early access. If paid plans are introduced, we will give notice and you can choose whether to continue. Exchange
-        fees, GST, and TDS on your trades are charged by the exchange and the government, not by us.
+        Strattice does not charge platform fees. Exchange fees, GST, and TDS on your trades are charged by your exchange and the applicable tax
+        authorities, not by us.
       </P>
 
       <H>9. Disclaimers and limitation of liability</H>

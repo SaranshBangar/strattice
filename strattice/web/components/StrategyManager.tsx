@@ -46,7 +46,6 @@ import { CoinLogo } from "@/components/CoinLogo";
 import { StrategyPreview } from "@/components/StrategyPreview";
 import { BestStrategyFinder } from "@/components/BestStrategyFinder";
 import { GlossaryText } from "@/components/GlossaryText";
-import { isFreeStarterTemplate } from "@/lib/pricing";
 import { StrategyAutoPick } from "@/components/StrategyAutoPick";
 import { useToast } from "@/components/Toast";
 import { Spinner } from "@/components/Spinner";
@@ -302,24 +301,7 @@ export function StrategyManager({
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="eyebrow">01 · Pick a template - or build your own</h2>
-          {!isPro && (
-            <Link
-              href="/billing"
-              className="font-mono text-[11px] text-accent underline-offset-2 hover:underline"
-            >
-              {pricingEnforced
-                ? "Upgrade to Pro (₹199/mo) →"
-                : "Dec preview · Pro starts 1 Jan 2027 →"}
-            </Link>
-          )}
         </div>
-        {!isPro && (
-          <p className="mb-3 rounded-lg border border-accent/20 bg-accent/5 px-3.5 py-2 text-xs text-muted">
-            {pricingEnforced
-              ? "Free accounts get Bollinger Breakout and Donchian Trend (1 active strategy max). Pro unlocks all 6 templates + AI Forecast, Custom Builder, and unlimited strategies."
-              : "All 6 templates, AI Forecast, and Custom Builder are free through December. Templates tagged PRO require Pro starting 1 Jan 2027 (free 1 year for early-access users)."}
-          </p>
-        )}
         <div
           className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
           role="radiogroup"
@@ -328,7 +310,6 @@ export function StrategyManager({
           {[...ACTIVE_TEMPLATES, ...EXPERIMENTAL_TEMPLATES].map((t) => {
             const m = STRATEGY_META[t];
             const active = t === tpl;
-            const proOnly = !isFreeStarterTemplate(t);
             return (
               <button
                 key={t}
@@ -350,11 +331,6 @@ export function StrategyManager({
                     {m.label}
                   </span>
                   <div className="flex shrink-0 items-center gap-1">
-                    {proOnly && !isPro && (
-                      <span className="rounded-sm bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-accent">
-                        pro
-                      </span>
-                    )}
                     <span className="rounded-sm bg-inset px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-faint">
                       {m.kind}
                       {isShortCapable(t) && !allowShorting ? " · locked" : ""}
@@ -377,7 +353,7 @@ export function StrategyManager({
                 Build your own
               </span>
               <span className="shrink-0 rounded-sm bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-accent">
-                {!isPro ? "BUILDER · PRO" : "BUILDER"}
+                BUILDER
               </span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">
@@ -407,15 +383,7 @@ export function StrategyManager({
       <section className="overflow-hidden card">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <h2 className="eyebrow">02 · {meta.label} - config &amp; preview</h2>
-          {pricingEnforced && !isPro && !isFreeStarterTemplate(tpl) ? (
-            <Link
-              href="/billing"
-              className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hi"
-            >
-              Unlock with Pro →
-            </Link>
-          ) : (
-            <button
+          <button
               type="button"
               disabled={
                 pending || selectedMarkets.length === 0 || !!ruleErr || shortLocked
@@ -449,7 +417,6 @@ export function StrategyManager({
                 ? `Add to ${selectedMarkets.length} coins`
                 : "Add strategy"}
             </button>
-          )}
         </div>
 
         {/* pick one or more coins: this template gets added to every checked coin */}
@@ -702,8 +669,7 @@ export function StrategyManager({
             </span>
           </div>
           <span className="font-mono text-[11px] text-faint">
-            {strategies.filter((s) => s.enabled).length} active ·{" "}
-            {pricingEnforced && !isPro ? "1 max on Free" : "no cap"}
+            {strategies.filter((s) => s.enabled).length} active · no cap
           </span>
         </div>
         {/* guided auto-selection: answer a few questions, get a recommended

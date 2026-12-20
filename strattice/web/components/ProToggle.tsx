@@ -25,7 +25,7 @@ export function ProToggle() {
   return (
     <label className="inline-flex cursor-pointer select-none items-center gap-2">
       <span className="font-mono text-[11px] uppercase tracking-wider text-muted">
-        Pro view
+        Advanced
       </span>
       <button
         type="button"

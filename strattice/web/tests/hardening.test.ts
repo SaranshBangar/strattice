@@ -143,32 +143,45 @@ describe("admin email service validation & HTML escaping", () => {
   });
 });
 
-describe("New Year pricing & soft-preview rollout", async () => {
+describe("Dormant pricing & Cashfree rollout", async () => {
   const {
     PRO_PLANS,
     PRO_LAUNCH_AT_ISO,
     FREE_MAX_ACTIVE,
     isPricingEnforced,
+    isCheckoutEnabled,
     isFreeStarterTemplate,
     isProTier,
   } = await import("@/lib/pricing");
 
-  it("keeps December soft-preview unlocked before 1 Jan 2027 IST and enforces afterwards", () => {
-    const prevOverride = process.env.BILLING_ENFORCE;
-    delete process.env.BILLING_ENFORCE;
+  it("keeps pricing enforcement and Cashfree checkout dormant regardless of date or env", () => {
+    const prevEnforce = process.env.BILLING_ENFORCE;
+    const prevCheckout = process.env.PRICING_CHECKOUT_ENABLED;
+    const prevAppId = process.env.CASHFREE_APP_ID;
+    const prevSecret = process.env.CASHFREE_SECRET_KEY;
     try {
       const dec31 = Date.parse("2026-12-31T23:59:59+05:30");
       const jan1 = Date.parse(PRO_LAUNCH_AT_ISO);
       expect(isPricingEnforced(dec31)).toBe(false);
-      expect(isPricingEnforced(jan1)).toBe(true);
+      expect(isPricingEnforced(jan1)).toBe(false);
 
       process.env.BILLING_ENFORCE = "true";
-      expect(isPricingEnforced(dec31)).toBe(true);
-      process.env.BILLING_ENFORCE = "false";
+      expect(isPricingEnforced(dec31)).toBe(false);
       expect(isPricingEnforced(jan1)).toBe(false);
+
+      process.env.PRICING_CHECKOUT_ENABLED = "true";
+      process.env.CASHFREE_APP_ID = "app_test";
+      process.env.CASHFREE_SECRET_KEY = "secret_test";
+      expect(isCheckoutEnabled()).toBe(false);
     } finally {
-      if (prevOverride === undefined) delete process.env.BILLING_ENFORCE;
-      else process.env.BILLING_ENFORCE = prevOverride;
+      if (prevEnforce === undefined) delete process.env.BILLING_ENFORCE;
+      else process.env.BILLING_ENFORCE = prevEnforce;
+      if (prevCheckout === undefined) delete process.env.PRICING_CHECKOUT_ENABLED;
+      else process.env.PRICING_CHECKOUT_ENABLED = prevCheckout;
+      if (prevAppId === undefined) delete process.env.CASHFREE_APP_ID;
+      else process.env.CASHFREE_APP_ID = prevAppId;
+      if (prevSecret === undefined) delete process.env.CASHFREE_SECRET_KEY;
+      else process.env.CASHFREE_SECRET_KEY = prevSecret;
     }
   });
 

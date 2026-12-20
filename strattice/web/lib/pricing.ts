@@ -75,22 +75,15 @@ export function isProPlanId(id: string): id is ProPlanId {
   return Object.hasOwn(PRO_PLANS, id);
 }
 
-/** Whether Free vs. Pro limits should be actively enforced.
- *  False throughout December 2026 so users get a 1-month soft preview; turns true
- *  automatically at 1 Jan 2027 00:00 IST (or immediately if BILLING_ENFORCE="true"). */
-export function isPricingEnforced(nowMs = Date.now()): boolean {
-  const override = process.env.BILLING_ENFORCE;
-  if (override === "true") return true;
-  if (override === "false") return false;
-  return nowMs >= Date.parse(PRO_LAUNCH_AT_ISO);
+/** Pricing is permanently disabled; all features are unlocked for everyone.
+ *  Kept returning false so existing guards stay dormant without enforcing limits. */
+export function isPricingEnforced(_nowMs = Date.now()): boolean {
+  return false;
 }
 
-/** Whether Cashfree checkout is ready to accept real payments on the server. */
+/** Cashfree checkout is kept dormant even when keys remain in Vercel env. */
 export function isCheckoutEnabled(): boolean {
-  return (
-    process.env.PRICING_CHECKOUT_ENABLED === "true" &&
-    Boolean(process.env.CASHFREE_APP_ID && process.env.CASHFREE_SECRET_KEY)
-  );
+  return false;
 }
 
 export function isProTier(tierName: string): boolean {

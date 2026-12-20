@@ -10,7 +10,6 @@ const BASE_LINKS: [string, string][] = [
   ["/strategies", "Strategies"],
   ["/account", "Account"],
   ["/settings", "Settings"],
-  ["/billing", "Billing"],
 ];
 
 export function Nav() {
@@ -169,7 +168,6 @@ export function Nav() {
                   [
                     ["#templates", "Templates"],
                     ["#costs", "Costs"],
-                    ["#pricing", "Pricing"],
                     ["#faq", "FAQ"],
                   ] as const
                 ).map(([href, label]) => (

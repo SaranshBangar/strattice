@@ -6,7 +6,7 @@ import { googleConfigured } from "@/lib/auth";
 export const metadata: Metadata = {
   title: "Sign Up",
   description:
-    "Sign up free for Strattice and run algorithmic trading strategies on your own CoinDCX or Binance account. Paper-trading first, no card, non-custodial.",
+    "Create your Strattice account and run algorithmic trading strategies on your own CoinDCX or Binance account. Practice Mode first, non-custodial.",
   alternates: { canonical: "/sign-up" },
 };
 

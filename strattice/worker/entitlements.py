@@ -21,12 +21,8 @@ FREE_MAX_ACTIVE = 1
 
 
 def is_pricing_enforced(now_s: float | None = None) -> bool:
-    override = (os.environ.get("BILLING_ENFORCE") or "").strip().lower()
-    if override == "true":
-        return True
-    if override == "false":
-        return False
-    return (time.time() if now_s is None else now_s) >= PRO_LAUNCH_UNIX
+    """Pricing is disabled; every account gets full platform access."""
+    return False
 
 
 def is_pro_tier(tier: str | None) -> bool:
@@ -181,4 +177,6 @@ if __name__ == "__main__":
     assert [s["enabled"] for s in enforced_got] == [False, True, False, False], enforced_got
     pro_got = allowed_strategies("pro", enforced_req, pricing_enforced=True)
     assert all(s["enabled"] for s in pro_got), pro_got
+    # pricing stays dormant regardless of date or BILLING_ENFORCE env
+    assert is_pricing_enforced(PRO_LAUNCH_UNIX + 86400) is False
     print("entitlements self-check OK")

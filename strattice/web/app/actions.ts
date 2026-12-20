@@ -625,7 +625,7 @@ export async function previewPromoCodeAction(
   if (!isCheckoutEnabled()) {
     return {
       ok: false,
-      error: "Checkout is not open yet. Everything is free during December preview.",
+      error: "Checkout is disabled.",
     };
   }
   const user = await getUser();
@@ -669,9 +669,7 @@ export async function startProCheckoutAction(
     }
 > {
   if (!isCheckoutEnabled()) {
-    throw new Error(
-      "Paid Pro checkout opens on 1 January 2027. Everything is free during December early access.",
-    );
+    throw new Error("Checkout is disabled.");
   }
   const user = await getUser();
   if (!user) throw new Error("unauthorized");
@@ -818,10 +816,7 @@ export async function startProCheckoutAction(
 }
 
 export async function startSubscriptionAction(tier: string, phone: string) {
-  if (!isCheckoutEnabled())
-    throw new Error(
-      "Paid Pro checkout opens on 1 January 2027. Everything is free during December early access.",
-    );
+  if (!isCheckoutEnabled()) throw new Error("Checkout is disabled.");
   if (!PAID_TIERS.includes(tier as TierName)) throw new Error("invalid tier");
   return startProCheckoutAction("pro_monthly", phone);
 }
