@@ -165,6 +165,18 @@ export default function RootLayout({
                 </p>
                 <nav className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px]">
                   <Link
+                    href="/demo"
+                    className="text-faint underline-offset-2 hover:text-dim hover:underline"
+                  >
+                    Demo
+                  </Link>
+                  <Link
+                    href="/glossary"
+                    className="text-faint underline-offset-2 hover:text-dim hover:underline"
+                  >
+                    Glossary
+                  </Link>
+                  <Link
                     href="/terms"
                     className="text-faint underline-offset-2 hover:text-dim hover:underline"
                   >
@@ -176,6 +188,30 @@ export default function RootLayout({
                   >
                     Privacy
                   </Link>
+                  <a
+                    href="https://github.com/SaranshBangar/strattice"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-faint underline-offset-2 hover:text-dim hover:underline"
+                  >
+                    GitHub
+                  </a>
+                  <a
+                    href="https://www.linkedin.com/in/saransh-bangar/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-faint underline-offset-2 hover:text-dim hover:underline"
+                  >
+                    LinkedIn
+                  </a>
+                  <a
+                    href="https://x.com/SaranshBangar"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-faint underline-offset-2 hover:text-dim hover:underline"
+                  >
+                    X
+                  </a>
                 </nav>
               </div>
             </div>

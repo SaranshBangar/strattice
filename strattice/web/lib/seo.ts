@@ -3,8 +3,23 @@
 // in Google (sitelinks, FAQ accordions, app rating cards), so it lives here in
 // one typed place instead of being sprinkled as raw <script> strings.
 
-export const SITE_URL = process.env.BETTER_AUTH_URL || "https://strattice.in";
+const RAW_SITE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  process.env.BETTER_AUTH_URL ||
+  "https://strattice.in"
+).replace(/\/+$/, "");
+export const SITE_URL = RAW_SITE_URL.replace(
+  "://www.strattice.in",
+  "://strattice.in",
+);
 export const SITE_NAME = "Strattice";
+
+export const SAME_AS_URLS = [
+  "https://github.com/SaranshBangar/strattice",
+  "https://github.com/SaranshBangar",
+  "https://www.linkedin.com/in/saransh-bangar/",
+  "https://x.com/SaranshBangar",
+] as const;
 
 // Description reused across metadata + Organization schema. Leads with the exact
 // high-intent phrase people search ("automated/auto crypto trading in India")
@@ -53,6 +68,17 @@ export function organizationSchema() {
     url: SITE_URL,
     logo: absoluteUrl("/favicon-512.png"),
     description: SITE_DESCRIPTION,
+    sameAs: SAME_AS_URLS,
+    founder: {
+      "@type": "Person",
+      name: "Saransh Bangar",
+      url: "https://github.com/SaranshBangar",
+      sameAs: [
+        "https://www.linkedin.com/in/saransh-bangar/",
+        "https://x.com/SaranshBangar",
+        "https://github.com/SaranshBangar",
+      ],
+    },
     foundingLocation: {
       "@type": "Place",
       address: { "@type": "PostalAddress", addressCountry: "IN" },
@@ -73,8 +99,7 @@ export function websiteSchema() {
   } as const;
 }
 
-// SoftwareApplication makes us eligible for the app-style rich result (category,
-// price, platform). We market as free during early access, so price is "0".
+// SoftwareApplication makes us eligible for the app-style rich result (category, platform).
 export function softwareApplicationSchema() {
   return {
     "@context": "https://schema.org",
@@ -139,6 +164,25 @@ export function breadcrumbSchema(
       position: i + 1,
       name,
       item: absoluteUrl(path),
+    })),
+  } as const;
+}
+
+// DefinedTermSet makes the public glossary eligible for structured entity extraction.
+export function glossarySchema(
+  entries: readonly { slug: string; term: string; summary: string }[],
+) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "DefinedTermSet",
+    name: "Strattice Crypto & Algorithmic Trading Glossary",
+    url: absoluteUrl("/glossary"),
+    inLanguage: "en-IN",
+    hasDefinedTerm: entries.map((entry) => ({
+      "@type": "DefinedTerm",
+      name: entry.term,
+      description: entry.summary,
+      url: absoluteUrl(`/glossary#term-${entry.slug}`),
     })),
   } as const;
 }
