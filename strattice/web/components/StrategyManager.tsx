@@ -5,6 +5,7 @@
 // adds it. Custom (user-built) strategies come from the builder at /strategies/build.
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import * as Accordion from "@radix-ui/react-accordion";
 import {
   addStrategiesAction,
   toggleStrategyAction,
@@ -301,12 +302,11 @@ export function StrategyManager({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="eyebrow">01 · Pick a template - or build your own</h2>
         </div>
-        <div
-          className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
-          role="radiogroup"
-          aria-label="Strategy template"
-        >
-          {[...ACTIVE_TEMPLATES, ...EXPERIMENTAL_TEMPLATES].map((t) => {
+        {(() => {
+          const allPickable = [...ACTIVE_TEMPLATES, ...EXPERIMENTAL_TEMPLATES];
+          const primary = allPickable.slice(0, 4);
+          const extra = allPickable.slice(4);
+          const renderCard = (t: PickableTemplate) => {
             const m = STRATEGY_META[t];
             const active = t === tpl;
             return (
@@ -341,29 +341,61 @@ export function StrategyManager({
                 </p>
               </button>
             );
-          })}
-          {/* build-your-own card */}
-          <Link
-            href="/strategies/build"
-            className="group flex flex-col justify-between rounded-lg border border-dashed border-accent/50 bg-panel p-3 transition-colors hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium text-accent">
-                Build your own
-              </span>
-              <span className="shrink-0 rounded-sm bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-accent">
-                BUILDER
-              </span>
+          };
+          return (
+            <div role="radiogroup" aria-label="Strategy template" className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {primary.map(renderCard)}
+              </div>
+              <Accordion.Root type="single" collapsible>
+                <Accordion.Item
+                  value="more-templates"
+                  className="group card overflow-hidden border border-transparent transition-[background-color,border-color] duration-200 hover:bg-white/[0.025] data-[state=open]:border-white/10"
+                >
+                  <Accordion.Header asChild>
+                    <h3>
+                      <Accordion.Trigger className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left font-mono text-xs text-dim transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
+                        <span>More strategies ({extra.length}) &amp; custom builder</span>
+                        <span
+                          aria-hidden="true"
+                          className="relative grid h-5 w-5 shrink-0 place-items-center rounded bg-white/[0.04] transition-colors duration-200 group-data-[state=open]:bg-accent/15"
+                        >
+                          <span className="h-[1.5px] w-2.5 rounded-full bg-faint transition-colors duration-200 group-data-[state=open]:bg-accent" />
+                          <span className="absolute h-2.5 w-[1.5px] rounded-full bg-faint transition-[transform,opacity,background-color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-data-[state=open]:rotate-90 group-data-[state=open]:scale-75 group-data-[state=open]:opacity-0 motion-reduce:transition-none" />
+                        </span>
+                      </Accordion.Trigger>
+                    </h3>
+                  </Accordion.Header>
+                  <Accordion.Content className="overflow-hidden data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down motion-reduce:animate-none">
+                    <div className="grid grid-cols-1 gap-2 px-3 pb-3 pt-1 sm:grid-cols-2 lg:grid-cols-4">
+                      {extra.map(renderCard)}
+                      <Link
+                        href="/strategies/build"
+                        className="group/build flex flex-col justify-between rounded-lg border border-dashed border-accent/50 bg-panel p-3 transition-colors hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-accent">
+                            Build your own
+                          </span>
+                          <span className="shrink-0 rounded-sm bg-accent/15 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-accent">
+                            BUILDER
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                          Compose entry rules from indicator blocks and backtest them live
+                          while you design.
+                        </p>
+                        <span className="mt-2 text-xs font-medium text-accent group-hover/build:underline">
+                          Open the builder →
+                        </span>
+                      </Link>
+                    </div>
+                  </Accordion.Content>
+                </Accordion.Item>
+              </Accordion.Root>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-muted">
-              Compose entry rules from indicator blocks and backtest them live
-              while you design.
-            </p>
-            <span className="mt-2 text-xs font-medium text-accent group-hover:underline">
-              Open the builder →
-            </span>
-          </Link>
-        </div>
+          );
+        })()}
 
         {/* not sure which one? compare every template on every coin over a chosen
             range, then add any of the winners in one go */}

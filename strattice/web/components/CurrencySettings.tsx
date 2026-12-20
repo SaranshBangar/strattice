@@ -30,11 +30,11 @@ export function CurrencySettings({ initial }: { initial: string }) {
   }
 
   return (
-    <section className="card p-5">
+    <section className="card p-4">
       <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
         Display currency
       </h2>
-      <div className="mt-4 max-w-xs">
+      <div className="mt-3 max-w-xs">
         <Select
           value={currency}
           onChange={onChange}

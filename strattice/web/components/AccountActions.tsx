@@ -40,12 +40,12 @@ export function AccountActions() {
   }
 
   return (
-    <section className="card p-5">
+    <section className="card p-4">
       <h2 className="font-display text-sm font-semibold tracking-tight text-dim">
         Account
       </h2>
 
-      <div className="mt-4 flex items-center justify-between gap-4">
+      <div className="mt-3 flex items-center justify-between gap-4">
         <div>
           <div className="text-sm font-medium text-fg">Sign out</div>
           <div className="text-sm text-muted">
@@ -62,7 +62,7 @@ export function AccountActions() {
         </button>
       </div>
 
-      <div className="mt-5 border-t border-line pt-5">
+      <div className="mt-4 border-t border-line pt-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium text-loss">Delete account</div>

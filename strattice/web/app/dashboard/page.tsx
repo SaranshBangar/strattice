@@ -14,22 +14,15 @@ import { InfoHint } from "@/components/InfoHint";
 import { DataTable, type Cell } from "@/components/DataTable";
 import { TradesTable, type Trade } from "@/components/TradesTable";
 import { PositionsTable, type Position } from "@/components/PositionsTable";
-import { ProToggle } from "@/components/ProToggle";
 import { QuickStartButton } from "@/components/QuickStartButton";
-import { RefreshButton } from "@/components/RefreshButton";
 import { StatWindowMenu } from "@/components/StatWindowMenu";
 import { WinRateDonut } from "@/components/charts";
-import { DrawdownCard } from "@/components/DrawdownCard";
-import { PnlHistogramCard } from "@/components/PnlHistogramCard";
 import { strategyLabel, templateFromEngineName } from "@/lib/strategies";
 import { marketLabel } from "@/lib/coins";
 import { CoinLogo } from "@/components/CoinLogo";
-import { fmt, money, shortTs, tsMs, xFractions } from "@/lib/dashboard-format";
+import { money, shortTs, tsMs, xFractions } from "@/lib/dashboard-format";
 import { EXCHANGE_META } from "@/lib/exchanges";
 import { statWindow, windowSinceISO } from "@/lib/stat-window";
-import { MarketRegimeRadar } from "@/components/MarketRegimeRadar";
-import { evaluateBtcRegime, evaluateStrategySignal } from "@/lib/signal-radar";
-import { marketFor } from "@/lib/exchanges";
 import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 
 export const dynamic = "force-dynamic";
@@ -54,9 +47,8 @@ export default async function DashboardPage() {
   } = await q.getDashboardInitial(user.id, fy);
   const win = statWindow(prefs.statWindow);
   const sinceISO = windowSinceISO(win.hours);
-  const [{ series, daily }, candlesByPair] = await Promise.all([
+  const [{ series, daily }] = await Promise.all([
     q.getDashboardSeries(user.id, sinceISO, win.days),
-    q.getCachedMarketCandles(),
     bindReferralCookieIfPresent({ id: user.id, email: user.email }),
   ]);
   const trendCaption =
@@ -73,7 +65,6 @@ export default async function DashboardPage() {
   const healthy = hbAge !== null && hbAge < 120;
   const tradeRows = trades as unknown as Trade[];
   const equityVals = series.map((s) => s.equity);
-  const decided = stats.wins + stats.losses;
 
   // Bot status drives the page title's colour (the Bot stat card is gone).
   const botStatus = !bot.active ? "off" : healthy ? "running" : "stalled";
@@ -109,67 +100,9 @@ export default async function DashboardPage() {
   const netLabels = daily.map((d) => d.day.slice(5));
   const netXs = xFractions(daily.map((d) => tsMs(`${d.day} 00:00:00`)));
 
-  // --- Pro-view technical metrics (computed from data already loaded above) ---
-  // Max drawdown: largest peak-to-trough drop across the equity curve.
-  let peak = -Infinity;
-  let maxDD = 0;
-  const ddSeries = equityVals.map((v) => {
-    peak = Math.max(peak, v);
-    const dd = peak > 0 ? ((peak - v) / peak) * 100 : 0;
-    maxDD = Math.max(maxDD, dd);
-    return -dd; // plotted as a non-positive line
-  });
-  const dv = daily.map((d) => d.pnl);
-  const grossWin = dv.filter((v) => v > 0).reduce((a, b) => a + b, 0);
-  const grossLoss = Math.abs(
-    dv.filter((v) => v < 0).reduce((a, b) => a + b, 0),
-  );
-  const profitFactor = grossLoss
-    ? grossWin / grossLoss
-    : grossWin > 0
-      ? Infinity
-      : 0;
-  const bestDay = dv.length ? Math.max(...dv) : 0;
-  const worstDay = dv.length ? Math.min(...dv) : 0;
-  const avgDay = dv.length ? dv.reduce((a, b) => a + b, 0) / dv.length : 0;
-  const vol =
-    dv.length > 1
-      ? Math.sqrt(
-          dv.reduce((a, b) => a + (b - avgDay) ** 2, 0) / (dv.length - 1),
-        )
-      : 0;
-  const sharpe = vol > 0 ? (avgDay / vol) * Math.sqrt(365) : null;
-  const winRate = decided ? (stats.wins / decided) * 100 : 0;
   // Real money and paper money never share a headline: live P&L leads once live
   // trades exist; until then the card says plainly that everything is simulated.
   const hasLive = stats.liveTrades > 0;
-
-  const btcCandles =
-    candlesByPair["B-BTC_USDT"] ??
-    candlesByPair["BTC_USDT"] ??
-    candlesByPair["I-BTC_INR"] ??
-    candlesByPair["BTC_INR"] ??
-    Object.entries(candlesByPair).find(([k]) => /BTC/i.test(k))?.[1] ??
-    null;
-  const btcRegime = evaluateBtcRegime(btcCandles, prefs.btcFilterEnabled);
-  const radarRows = strategies
-    .filter((s) => s.enabled)
-    .map((s) => {
-      const candles =
-        candlesByPair[s.market] ??
-        candlesByPair[marketFor("binance", s.market)] ??
-        candlesByPair[
-          s.market.replace(/^I-/, "B-").replace(/_INR$/, "_USDT")
-        ] ??
-        null;
-      return evaluateStrategySignal(
-        s.template,
-        s.market,
-        candles,
-        s.params,
-        btcRegime.blocking,
-      );
-    });
 
   // Onboarding: Practice Mode starts in 1 click; exchange keys are optional until Live Mode.
   const setupSteps: {
@@ -253,10 +186,6 @@ export default async function DashboardPage() {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <RefreshButton />
-          <ProToggle />
-        </div>
       </div>
 
       {showSetup && (
@@ -338,12 +267,6 @@ export default async function DashboardPage() {
         </section>
       )}
 
-      <MarketRegimeRadar
-        regime={btcRegime}
-        rows={radarRows}
-        quoteLabel={quote}
-      />
-
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-faint">
@@ -408,68 +331,6 @@ export default async function DashboardPage() {
         </div>
       </div>
 
-      {/* Pro-view technical strip - hidden until "Advanced" is toggled on. */}
-      <div className="hidden space-y-2 [html.pro_&]:block">
-        <h2 className="font-mono text-[11px] uppercase tracking-wider text-faint">
-          Technical metrics · last {daily.length}d
-        </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-          <Metric
-            label="Win rate"
-            value={decided ? `${winRate.toFixed(0)}%` : "-"}
-            hint="Of every trade the bot closed, how many made money."
-          />
-          <Metric
-            label="Max drawdown"
-            value={`-${maxDD.toFixed(1)}%`}
-            tone={maxDD > 0 ? "bad" : "default"}
-            hint="The deepest dip below the account's best-ever level. Smaller is calmer."
-          />
-          <Metric
-            label="Profit factor"
-            value={profitFactor === Infinity ? "∞" : profitFactor.toFixed(2)}
-            tone={
-              profitFactor >= 1 ? "good" : profitFactor > 0 ? "bad" : "default"
-            }
-            hint="Total gains divided by total losses. Above 1 means the wins outweigh the losses."
-          />
-          <Metric
-            label="Avg / day"
-            value={inr(avgDay)}
-            tone={avgDay < 0 ? "bad" : avgDay > 0 ? "good" : "default"}
-          />
-          <Metric
-            label="Best day"
-            value={inr(bestDay)}
-            tone={bestDay > 0 ? "good" : "default"}
-          />
-          <Metric
-            label="Worst day"
-            value={inr(worstDay)}
-            tone={worstDay < 0 ? "bad" : "default"}
-          />
-          <Metric
-            label="σ / day"
-            value={inr(vol)}
-            hint="How much a typical day's result swings around the average - a volatility gauge."
-          />
-          <Metric
-            label="Sharpe (ann.)"
-            value={sharpe === null ? "-" : sharpe.toFixed(2)}
-            hint="Return earned per unit of risk taken, annualized. Above 1 is generally considered good."
-            tone={
-              sharpe === null
-                ? "default"
-                : sharpe >= 1
-                  ? "good"
-                  : sharpe < 0
-                    ? "bad"
-                    : "default"
-            }
-          />
-        </div>
-      </div>
-
       {bot.last_error &&
         (/API keys look invalid|re-save in Account|credential|unreadable/i.test(
           bot.last_error,
@@ -488,12 +349,6 @@ export default async function DashboardPage() {
             Engine error: {bot.last_error}
           </p>
         ))}
-      {/* Drawdown + P&L distribution - pro-view only. */}
-      <div className="hidden grid-cols-1 gap-4 lg:grid-cols-2 [html.pro_&]:grid">
-        <DrawdownCard series={series} />
-        <PnlHistogramCard daily={daily} quote={quote} />
-      </div>
-
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_1fr]">
         <section className="card">
           <div className="flex items-center gap-1.5 px-4 py-3">

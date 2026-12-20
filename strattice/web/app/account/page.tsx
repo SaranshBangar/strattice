@@ -13,7 +13,7 @@ import { QuickStartButton } from "@/components/QuickStartButton";
 import { TourButton } from "@/components/TourButton";
 import { GUARDRAILS } from "@/lib/risk";
 import { EXCHANGE_META } from "@/lib/exchanges";
-import { GlossaryText } from "@/components/GlossaryText";
+import { AccountSafetyAccordion } from "@/components/AccountSafetyAccordion";
 import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 
 export const dynamic = "force-dynamic";
@@ -140,56 +140,11 @@ export default async function AccountPage() {
           />
         </div>
 
-        <aside className="space-y-6">
-          <div className="overflow-hidden card">
-            <div className="bg-white/[0.03] px-4 py-2.5">
-              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
-                How your keys stay safe
-              </span>
-            </div>
-            <dl>
-              {KEY_FACTS.map(([k, v]) => (
-                <div key={k} className="px-4 py-3">
-                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-faint">
-                    {k}
-                  </dt>
-                  <dd className="mt-1 text-xs leading-relaxed text-dim">
-                    <GlossaryText text={v} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className="bg-white/[0.03] px-4 py-2.5 font-mono text-[11px] leading-relaxed text-faint">
-              Turning the bot off stops new trades within a minute; any open
-              trade is still safely managed until it closes.
-            </p>
-          </div>
-
-          {/* The risk limits the engine actually enforces - real numbers, on the same
-              page as the switch that arms them. */}
-          <div className="overflow-hidden card">
-            <div className="bg-white/[0.03] px-4 py-2.5">
-              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-faint">
-                Built-in safety limits
-              </span>
-            </div>
-            <dl>
-              {GUARDRAILS.map(([k, v]) => (
-                <div key={k} className="px-4 py-3">
-                  <dt className="font-mono text-[10px] uppercase tracking-[0.15em] text-faint">
-                    {k}
-                  </dt>
-                  <dd className="mt-1 text-xs leading-relaxed text-dim">
-                    <GlossaryText text={v} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className="bg-white/[0.03] px-4 py-2.5 font-mono text-[11px] leading-relaxed text-faint">
-              Checked automatically before every trade, so you don&apos;t need to
-              remember to turn them on.
-            </p>
-          </div>
+        <aside>
+          <AccountSafetyAccordion
+            keyFacts={KEY_FACTS}
+            guardrails={GUARDRAILS}
+          />
         </aside>
       </div>
     </div>
