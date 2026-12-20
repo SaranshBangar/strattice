@@ -2,21 +2,17 @@
 import { useState } from "react";
 
 export function AdminTabs({
-  activeCouponsCount,
   opsHealthy = true,
   overviewContent,
   emailContent,
-  couponsContent,
   opsContent,
 }: {
-  activeCouponsCount: number;
   opsHealthy?: boolean;
   overviewContent: React.ReactNode;
   emailContent: React.ReactNode;
-  couponsContent: React.ReactNode;
   opsContent?: React.ReactNode;
 }) {
-  const [tab, setTab] = useState<"overview" | "email" | "coupons" | "ops">("overview");
+  const [tab, setTab] = useState<"overview" | "email" | "ops">("overview");
 
   return (
     <div className="space-y-6">
@@ -37,22 +33,6 @@ export function AdminTabs({
           }`}
         >
           Overview &amp; Users
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "coupons"}
-          onClick={() => setTab("coupons")}
-          className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-            tab === "coupons"
-              ? "bg-panel text-fg shadow-sm"
-              : "text-muted hover:text-fg"
-          }`}
-        >
-          Coupons &amp; Referrals
-          <span className="rounded-sm bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent tabular-nums">
-            {activeCouponsCount}
-          </span>
         </button>
         <button
           type="button"
@@ -93,11 +73,9 @@ export function AdminTabs({
 
       {tab === "overview"
         ? overviewContent
-        : tab === "coupons"
-          ? couponsContent
-          : tab === "ops" && opsContent
-            ? opsContent
-            : emailContent}
+        : tab === "ops" && opsContent
+          ? opsContent
+          : emailContent}
     </div>
   );
 }

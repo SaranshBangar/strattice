@@ -9,24 +9,18 @@ export const metadata: Metadata = {
 import { isAdmin } from "@/lib/admin";
 import * as q from "@/lib/queries";
 import { getRedactedEmailOverview } from "@/lib/email";
-import { getCouponAdminDashboard } from "@/lib/coupon-queries";
-import { TIERS } from "@/lib/entitlements";
 import { StatCard } from "@/components/StatCard";
 import { AdminUserRow } from "@/components/AdminUserRow";
 import { SupervisorControls } from "@/components/SupervisorControls";
 import { AdminTabs } from "@/components/AdminTabs";
 import { AdminEmailService } from "@/components/AdminEmailService";
-import { AdminCouponService } from "@/components/AdminCouponService";
 import { AdminOpsService } from "@/components/AdminOpsService";
 import { AdminActivationFunnel } from "@/components/AdminActivationFunnel";
 import { AdminHealthAlerts } from "@/components/AdminHealthAlerts";
-import { AdminBillingDiagnostics } from "@/components/AdminBillingDiagnostics";
 import { getOpsOverview, isOpsHealthy, listAdminAuditLogs } from "@/lib/ops";
 import { evaluateBtcRegime, evaluateStrategySignal } from "@/lib/signal-radar";
 
 export const dynamic = "force-dynamic";
-
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 const USER_FILTER_OPTS: Array<{ value: q.AdminUserFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -35,7 +29,6 @@ const USER_FILTER_OPTS: Array<{ value: q.AdminUserFilter; label: string }> = [
   { value: "live", label: "Live" },
   { value: "no_keys", label: "No keys" },
   { value: "no_strategies", label: "0 strategies" },
-  { value: "expiring_7d", label: "Expiring 7d" },
 ];
 
 export default async function AdminPage({
@@ -67,10 +60,8 @@ export default async function AdminPage({
     supervisor,
     emailOverview,
     emailLogs,
-    couponDashboard,
     opsOverview,
     funnel,
-    billingDiag,
     telemetry,
     candlesByPair,
     auditLogs,
@@ -81,10 +72,8 @@ export default async function AdminPage({
     q.getSupervisorStatus(),
     getRedactedEmailOverview(),
     q.listAdminEmailLogs(15),
-    getCouponAdminDashboard(),
     getOpsOverview(),
     q.getAdminActivationFunnel(),
-    q.getAdminBillingDiagnostics(),
     q.getAdminExecutionTelemetry(),
     q.getCachedMarketCandles(),
     listAdminAuditLogs(25),
@@ -110,21 +99,7 @@ export default async function AdminPage({
       evaluateStrategySignal(tpl, m, candlesByPair[m], null, btcRegime.blocking),
     );
 
-  const mrr = Object.entries(stats.byTier).reduce(
-    (sum, [tier, n]) =>
-      sum + (TIERS[tier as keyof typeof TIERS]?.priceInr ?? 0) * n,
-    0,
-  );
   const totalPages = Math.max(1, Math.ceil(list.total / list.pageSize));
-  const tierLine =
-    Object.entries(stats.byTier)
-      .sort(
-        (a, b) =>
-          (TIERS[b[0] as keyof typeof TIERS]?.priceInr ?? 0) -
-          (TIERS[a[0] as keyof typeof TIERS]?.priceInr ?? 0),
-      )
-      .map(([t, n]) => `${t} ${n}`)
-      .join(" · ") || "none";
 
   const filterHref = (f: q.AdminUserFilter) =>
     `/admin?${new URLSearchParams({
@@ -242,7 +217,6 @@ export default async function AdminPage({
                   <th className="px-4 py-2.5">Keys</th>
                   <th className="px-4 py-2.5">Bot</th>
                   <th className="px-4 py-2.5 text-right">Trades</th>
-                  <th className="px-4 py-2.5">Plan</th>
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
@@ -282,12 +256,8 @@ export default async function AdminPage({
         )}
       </section>
 
-      <AdminBillingDiagnostics diag={billingDiag} />
-
       <p className="font-mono text-[11px] text-faint">
-        Plan changes grant a 30-day, 6-month, or 1-year Pro window and take
-        effect on the user&rsquo;s next dashboard load. Bot stops apply within
-        one supervisor poll.
+        Bot stops apply within one supervisor poll.
       </p>
     </div>
   );
@@ -308,17 +278,11 @@ export default async function AdminPage({
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard
           label="Users"
           value={String(stats.users)}
           sub={`${list.total} shown`}
-        />
-        <StatCard
-          label="Paying"
-          value={String(stats.paying)}
-          sub={`${inr(mrr)} / mo est.`}
-          tone="good"
         />
         <StatCard
           label="Active bots"
@@ -329,26 +293,13 @@ export default async function AdminPage({
         <StatCard
           label="Trades"
           value={stats.trades.toLocaleString("en-IN")}
-          sub={
-            stats.trades === 0
-              ? "no trades yet"
-              : tierLine !== "none"
-                ? tierLine
-                : "all users combined"
-          }
+          sub={stats.trades === 0 ? "no trades yet" : "all users combined"}
         />
       </div>
 
       <AdminTabs
-        activeCouponsCount={couponDashboard.kpis.activeCoupons}
         opsHealthy={opsHealthy}
         overviewContent={overviewContent}
-        couponsContent={
-          <AdminCouponService
-            initialData={couponDashboard}
-            serverNow={serverNow}
-          />
-        }
         emailContent={
           <AdminEmailService
             adminEmail={user.email}

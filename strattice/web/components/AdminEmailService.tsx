@@ -46,12 +46,6 @@ const EXCHANGE_OPTS = [
   { value: "binance", label: "Binance" },
 ];
 
-const TIER_OPTS = [
-  { value: "", label: "All plans" },
-  { value: "free", label: "Free" },
-  { value: "pro", label: "Pro" },
-];
-
 const PROVIDER_LABELS: Record<EmailProvider, string> = {
   smtp: "SMTP",
   resend: "Resend / Brevo API",
@@ -91,7 +85,6 @@ export function AdminEmailService({
   // Audience filters
   const [segment, setSegment] = useState<AdminEmailSegment>("");
   const [exchange, setExchange] = useState<"" | "coindcx" | "binance">("");
-  const [tier, setTier] = useState<"" | "free" | "pro">("");
   const [query, setQuery] = useState("");
   const [excludedUsers, setExcludedUsers] = useState<
     { id: string; label: string }[]
@@ -146,7 +139,7 @@ export function AdminEmailService({
         const res = await adminSendWeeklyDigestNowAction();
         if (res.ok) {
           toast(
-            `Weekly digest sent to ${res.to} (+${res.newUsers7d} users, +${res.newPaying7d} paying).`,
+            `Weekly digest sent to ${res.to} (+${res.newUsers7d} new users).`,
             "success",
           );
           const fresh = await adminGetEmailOverviewAction();
@@ -173,7 +166,7 @@ export function AdminEmailService({
         const res = await adminPreviewMassEmailAction({
           segment,
           exchange,
-          tier,
+          tier: "",
           q: query,
           excludedUserIds: excludedUsers.map((u) => u.id),
         });
@@ -188,7 +181,7 @@ export function AdminEmailService({
       alive = false;
       clearTimeout(t);
     };
-  }, [segment, exchange, tier, query, excludedKey, excludedUsers]);
+  }, [segment, exchange, query, excludedKey, excludedUsers]);
 
   async function refreshOverviewAndPreview() {
     try {
@@ -197,7 +190,7 @@ export function AdminEmailService({
         adminPreviewMassEmailAction({
           segment,
           exchange,
-          tier,
+          tier: "",
           q: query,
           excludedUserIds: excludedUsers.map((u) => u.id),
         }),
@@ -226,14 +219,13 @@ export function AdminEmailService({
   }
 
   const hasFilters = Boolean(
-    segment || exchange || tier || query.trim() || excludedUsers.length > 0,
+    segment || exchange || query.trim() || excludedUsers.length > 0,
   );
   const count = preview?.total ?? 0;
 
   function clearFilters() {
     setSegment("");
     setExchange("");
-    setTier("");
     setQuery("");
     setExcludedUsers([]);
     setConfirmSend(false);
@@ -285,7 +277,7 @@ export function AdminEmailService({
           {
             segment,
             exchange,
-            tier,
+            tier: "",
             q: query,
             excludedUserIds: excludedUsers.map((u) => u.id),
           },
@@ -499,7 +491,7 @@ export function AdminEmailService({
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1">
               <span className={labelClass}>Segment</span>
               <Select
@@ -524,19 +516,6 @@ export function AdminEmailService({
                   setConfirmSend(false);
                 }}
                 options={EXCHANGE_OPTS}
-              />
-            </div>
-            <div className="space-y-1">
-              <span className={labelClass}>Plan tier</span>
-              <Select
-                size="sm"
-                ariaLabel="Filter by plan tier"
-                value={tier}
-                onChange={(v) => {
-                  setTier(v as typeof tier);
-                  setConfirmSend(false);
-                }}
-                options={TIER_OPTS}
               />
             </div>
             <label className="space-y-1">
@@ -626,8 +605,7 @@ export function AdminEmailService({
                       <div className="font-mono text-[10px] text-faint">
                         {r.linked
                           ? `${r.exchange ?? "linked"} · ${r.bot_active ? (r.bot_live ? "bot LIVE" : "bot Practice") : "bot off"}`
-                          : "no keys"}{" "}
-                        · {r.tier}
+                          : "no keys"}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -897,7 +875,7 @@ export function AdminEmailService({
             <p className="mt-1 text-xs text-muted">
               Automatic weekly email to{" "}
               <span className="font-mono text-dim">{adminEmail}</span> with new
-              users (7d + WoW delta), new paying Pro users, active bots, linked
+              users (7d + WoW delta), active bots, linked
               exchanges, and top strategies.
             </p>
           </div>

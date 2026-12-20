@@ -70,9 +70,9 @@ export const STRATTICE_EMAIL_TEMPLATES: PredefinedEmailTemplate[] = [
   },
   {
     id: "launch-announcement",
-    label: "Grand launch & early access welcome",
+    label: "Product launch welcome",
     description:
-      "Announce new features or early-access launch updates across your active user base.",
+      "Announce new features and product updates across your active user base.",
     kind: "promotional",
     eyebrow: "PRODUCT UPDATE",
     subject: "Strattice is ready: start practicing in 1 click",
@@ -160,20 +160,6 @@ export const STRATTICE_EMAIL_TEMPLATES: PredefinedEmailTemplate[] = [
     ctaUrl: "/settings",
     footerNote: "You can review your alert preferences anytime.",
     recommendedSegment: "suppressed",
-  },
-  {
-    id: "new-year-pro-gift",
-    label: "New Year pricing & 1-year Pro gift",
-    description:
-      "Give early-access users a 1-month heads-up for 1 Jan 2027 Pro pricing and confirm their 1-year free Pro gift.",
-    kind: "promotional",
-    eyebrow: "EARLY ACCESS REWARD",
-    subject: "1 year of Strattice Pro is on us (new plans launch 1 Jan 2027)",
-    body:
-      "Thank you for being part of Strattice early access. As a token of appreciation, your account is receiving 1 full year of Strattice Pro completely free through 1 January 2028.\n\nEverything remains free for all users throughout December. Starting 1 January 2027, Strattice will introduce a simple Free vs. Pro split (₹199/mo, ₹999 for 6 months, or ₹1,499/yr): Free stays open for Practice Mode with Bollinger Breakout & Donchian Trend, while Pro unlocks Real Money execution, all 6 templates + AI Forecast, the Custom Strategy Builder, and unlimited active strategies.\n\nNo card or action is needed from you to claim your free year.",
-    ctaLabel: "View Your Plan Status",
-    ctaUrl: "/billing",
-    footerNote: "Happy early trading, and thank you for building with us.",
   },
 ];
 
@@ -530,7 +516,6 @@ export function renderWeeklyDigestText(
   return (
     `${BRAND} · Weekly Sunday Developer Digest (${digest.windowLabel})\n\n` +
     `New Users (7d): ${digest.newUsers7d} (${deltaLabel(digest.newUsers7d, digest.prevUsers7d)}) | Total Users: ${digest.totalUsers}\n` +
-    `New Paying Users (7d): ${digest.newPaying7d} | Total Paying (Cashfree): ${digest.totalPaying} (All active Pro: ${digest.totalActivePro})\n` +
     `Linked Exchange Accounts: ${digest.totalLinked}\n` +
     `Active Bots: ${digest.activeBots} (${digest.liveBots} Real Money / ${digest.practiceBots} Practice Mode)\n` +
     `Trades (7d): ${digest.trades7d} (${digest.liveTrades7d} live / ${digest.paperTrades7d} practice) across ${digest.activeTraders7d} user(s)\n\n` +
@@ -587,13 +572,12 @@ export function renderWeeklyDigestHtml(
             stra<span style="color:${GOLD};">tt</span>ice developer metrics
           </h1>
           <p style="margin:0;color:#828AA0;font-size:13px;line-height:1.5;">
-            7-day snapshot of user signups, paid Pro conversions, bot activity, and executed trades.
+            7-day snapshot of user signups, bot activity, and executed trades.
           </p>
         </td></tr>
         <tr><td style="padding:8px 32px 16px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
             ${kpiRow("New users (7d)", `${digest.newUsers7d}`, `${digest.totalUsers} total · ${deltaLabel(digest.newUsers7d, digest.prevUsers7d)}`)}
-            ${kpiRow("New paying users (7d)", `${digest.newPaying7d}`, `${digest.totalPaying} paid via Cashfree · ${digest.totalActivePro} active Pro total`)}
             ${kpiRow("Linked exchange keys", `${digest.totalLinked}`, "CoinDCX & Binance accounts ready")}
             ${kpiRow("Active bots", `${digest.activeBots}`, `${digest.liveBots} Real Money · ${digest.practiceBots} Practice Mode`)}
             ${kpiRow("Trades executed (7d)", `${digest.trades7d}`, `${digest.liveTrades7d} live · ${digest.paperTrades7d} practice · ${digest.activeTraders7d} active trader(s)`)}

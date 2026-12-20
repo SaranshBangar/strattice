@@ -238,7 +238,8 @@ describe("weekly founder digest rendering", () => {
     expect(html).toContain("+2 vs prev 7d");
     expect(html).not.toContain("\u2014");
     expect(text).toContain("New Users (7d): 7 (+2 vs prev 7d)");
-    expect(text).toContain("New Paying Users (7d): 2");
+    expect(text).not.toContain("Paying");
+    expect(text).toContain("Active Bots: 12");
     expect(text).not.toContain("\u2014");
   });
 });
