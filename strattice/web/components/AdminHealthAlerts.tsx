@@ -25,7 +25,7 @@ export function AdminHealthAlerts({
     ? Math.floor(serverNow / 1000) - supervisor.last_heartbeat
     : null;
 
-  if (supervisor.desired_state === "running" && (supAge === null || supAge > 180)) {
+  if (supervisor.desired_state === "running" && (supAge === null || supAge > 660)) {
     alerts.push({
       key: "sup-stale",
       severity: "error",
@@ -51,7 +51,7 @@ export function AdminHealthAlerts({
     alerts.push({
       key: "stale-bots",
       severity: "warn",
-      text: `${funnel.staleHeartbeats} active bot${funnel.staleHeartbeats === 1 ? "" : "s"} missing heartbeat for >10 min.`,
+      text: `${funnel.staleHeartbeats} active bot${funnel.staleHeartbeats === 1 ? "" : "s"} missing heartbeat for >15 min.`,
       href: "/admin?filter=active",
       cta: "Inspect active",
     });

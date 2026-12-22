@@ -31,7 +31,6 @@ import {
   verifyExchangeCredentials,
   type CredentialVerification,
 } from "@/lib/exchange-verify";
-import { rotateWebhookToken, setWebhookEnabled } from "@/lib/webhooks";
 import { bindReferralCookieIfPresent } from "@/lib/referral-cookie";
 import {
   createPrepaidOrder,
@@ -573,23 +572,6 @@ export async function setBtcFilterEnabledAction(enabled: boolean) {
   await q.setBtcFilterEnabled(userId, !!enabled);
   revalidatePath("/settings");
   revalidatePath("/dashboard");
-}
-
-export async function rotateWebhookTokenAction(): Promise<{
-  token: string;
-  enabled: boolean;
-  lastUsedAt: number | null;
-}> {
-  const userId = await requireUserId();
-  const res = await rotateWebhookToken(userId);
-  revalidatePath("/settings");
-  return res;
-}
-
-export async function toggleWebhookEnabledAction(enabled: boolean) {
-  const userId = await requireUserId();
-  await setWebhookEnabled(userId, !!enabled);
-  revalidatePath("/settings");
 }
 
 export async function setStatWindowAction(statWindow: string) {

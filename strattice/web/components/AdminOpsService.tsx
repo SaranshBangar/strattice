@@ -129,7 +129,7 @@ export function AdminOpsService({
       </div>
 
       {telemetry && (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4">
           <div className="card p-4">
             <div className="font-mono text-[11px] uppercase tracking-wider text-faint">
               24h Trades Executed
@@ -151,29 +151,6 @@ export function AdminOpsService({
               }`}
             >
               {telemetry.failedOrders24h}
-            </div>
-          </div>
-          <div className="card p-4">
-            <div className="font-mono text-[11px] uppercase tracking-wider text-faint">
-              TradingView Queue
-            </div>
-            <div className="mt-1.5 font-mono text-lg font-semibold text-fg tabular-nums">
-              {telemetry.webhooksPending} pending
-            </div>
-          </div>
-          <div className="card p-4">
-            <div className="font-mono text-[11px] uppercase tracking-wider text-faint">
-              24h Webhooks
-            </div>
-            <div className="mt-1.5 font-mono text-lg font-semibold text-fg tabular-nums">
-              {telemetry.webhooksExecuted24h} ok /{" "}
-              <span
-                className={
-                  telemetry.webhooksFailed24h > 0 ? "text-loss" : "text-muted"
-                }
-              >
-                {telemetry.webhooksFailed24h} failed
-              </span>
             </div>
           </div>
         </div>

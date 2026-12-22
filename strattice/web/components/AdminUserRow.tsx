@@ -215,11 +215,11 @@ export function AdminUserRow({
         </td>
         <td className="whitespace-nowrap px-4 py-2.5">
           {(() => {
-            // A bot that claims to be on but hasn't updated in 2 minutes is stalled -
-            // the row an admin actually needs to notice.
+            // A bot that claims to be on but hasn't updated in 11 minutes is stalled -
+            // (>2 missed 5-minute cron ticks).
             const stalled =
               !!u.bot_active &&
-              (!u.last_heartbeat || serverNow / 1000 - u.last_heartbeat > 120);
+              (!u.last_heartbeat || serverNow / 1000 - u.last_heartbeat > 660);
             return (
               <div className="flex items-center gap-1.5">
                 <span

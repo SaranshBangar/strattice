@@ -14,9 +14,8 @@ import { useToast } from "@/components/Toast";
 import type { SupervisorStatus } from "@/lib/queries";
 
 // No recent heartbeat within this window => treat the supervisor as offline/unreachable.
-// The supervisor writes a status every poll (SUPERVISOR_POLL, 30s default), so ~3 missed
-// polls is a confident "it's not running".
-const STALE_AFTER_S = 90;
+// The supervisor runs on a 5-minute cron, so >2 missed runs (660s) is offline.
+const STALE_AFTER_S = 660;
 
 function agoLabel(unixSeconds: number | null, nowMs: number): string {
   if (!unixSeconds) return "never";

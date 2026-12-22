@@ -62,7 +62,7 @@ export default async function DashboardPage() {
   const hbAge = bot.last_heartbeat
     ? Date.now() / 1000 - bot.last_heartbeat
     : null;
-  const healthy = hbAge !== null && hbAge < 120;
+  const healthy = hbAge !== null && hbAge < 660;
   const tradeRows = trades as unknown as Trade[];
   const equityVals = series.map((s) => s.equity);
 

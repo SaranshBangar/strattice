@@ -2447,7 +2447,7 @@ export interface AdminActivationFunnel {
 
 export async function getAdminActivationFunnel(): Promise<AdminActivationFunnel> {
   const nowSec = Math.floor(Date.now() / 1000);
-  const staleCutoff = nowSec - 600;
+  const staleCutoff = nowSec - 900;
   try {
     const [
       userCounts,
@@ -2562,14 +2562,6 @@ export interface AdminUserDetail {
     qty: number;
     avg_price: number;
   }>;
-  recentWebhooks: Array<{
-    id: string;
-    market: string;
-    action: string;
-    status: string;
-    error: string | null;
-    created_at: number;
-  }>;
 }
 
 export async function getAdminUserDetail(
@@ -2587,7 +2579,7 @@ export async function getAdminUserDetail(
   );
   if (!userRow) return null;
 
-  const [sub, bot, credRow, strategies, recentTrades, openPos, webhooks] =
+  const [sub, bot, credRow, strategies, recentTrades, openPos] =
     await Promise.all([
       getSubscription(userId),
       getBotState(userId),
@@ -2627,17 +2619,6 @@ export async function getAdminUserDetail(
         "select strategy, market, qty, avg_price from positions where user_id = ? and qty != 0",
         [userId],
       ),
-      d1Query<{
-        id: string;
-        market: string;
-        action: string;
-        status: string;
-        error: string | null;
-        created_at: number;
-      }>(
-        "select id, market, action, status, error, created_at from webhook_signals where user_id = ? order by created_at desc limit 5",
-        [userId],
-      ).catch(() => []),
     ]);
 
   let cryptoHealth: "ok" | "unreadable" | "none" = "none";
@@ -2673,7 +2654,6 @@ export async function getAdminUserDetail(
     strategies,
     recentTrades,
     openPositions: openPos,
-    recentWebhooks: webhooks,
   };
 }
 
@@ -2773,47 +2753,30 @@ export interface AdminExecutionTelemetry {
   trades24hLive: number;
   trades24hPaper: number;
   failedOrders24h: number;
-  webhooksPending: number;
-  webhooksExecuted24h: number;
-  webhooksFailed24h: number;
 }
 
 export async function getAdminExecutionTelemetry(): Promise<AdminExecutionTelemetry> {
   const cutoffIso = new Date(Date.now() - 86_400_000).toISOString();
-  const cutoffSec = Math.floor(Date.now() / 1000) - 86_400;
   try {
-    const [tradeRow, webhookRow] = await Promise.all([
-      d1First<{
-        executed: number;
-        live: number;
-        paper: number;
-        failed: number;
-      }>(
-        `select
-           coalesce(sum(case when ${EXECUTED} then 1 else 0 end), 0) as executed,
-           coalesce(sum(case when ${EXECUTED} and dry_run = 0 then 1 else 0 end), 0) as live,
-           coalesce(sum(case when ${EXECUTED} and dry_run = 1 then 1 else 0 end), 0) as paper,
-           coalesce(sum(case when status not in ('placed', 'dry_run') then 1 else 0 end), 0) as failed
-         from trades where ts >= ?`,
-        [cutoffIso],
-      ),
-      d1First<{ pending: number; executed: number; failed: number }>(
-        `select
-           coalesce(sum(case when status = 'pending' then 1 else 0 end), 0) as pending,
-           coalesce(sum(case when status = 'executed' and created_at >= ? then 1 else 0 end), 0) as executed,
-           coalesce(sum(case when status = 'failed' and created_at >= ? then 1 else 0 end), 0) as failed
-         from webhook_signals`,
-        [cutoffSec, cutoffSec],
-      ).catch(() => ({ pending: 0, executed: 0, failed: 0 })),
-    ]);
+    const tradeRow = await d1First<{
+      executed: number;
+      live: number;
+      paper: number;
+      failed: number;
+    }>(
+      `select
+         coalesce(sum(case when ${EXECUTED} then 1 else 0 end), 0) as executed,
+         coalesce(sum(case when ${EXECUTED} and dry_run = 0 then 1 else 0 end), 0) as live,
+         coalesce(sum(case when ${EXECUTED} and dry_run = 1 then 1 else 0 end), 0) as paper,
+         coalesce(sum(case when status not in ('placed', 'dry_run') then 1 else 0 end), 0) as failed
+       from trades where ts >= ?`,
+      [cutoffIso],
+    );
     return {
       trades24hTotal: Number(tradeRow?.executed ?? 0),
       trades24hLive: Number(tradeRow?.live ?? 0),
       trades24hPaper: Number(tradeRow?.paper ?? 0),
       failedOrders24h: Number(tradeRow?.failed ?? 0),
-      webhooksPending: Number(webhookRow?.pending ?? 0),
-      webhooksExecuted24h: Number(webhookRow?.executed ?? 0),
-      webhooksFailed24h: Number(webhookRow?.failed ?? 0),
     };
   } catch {
     return {
@@ -2821,9 +2784,6 @@ export async function getAdminExecutionTelemetry(): Promise<AdminExecutionTeleme
       trades24hLive: 0,
       trades24hPaper: 0,
       failedOrders24h: 0,
-      webhooksPending: 0,
-      webhooksExecuted24h: 0,
-      webhooksFailed24h: 0,
     };
   }
 }

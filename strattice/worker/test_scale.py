@@ -407,64 +407,35 @@ def test_zero_key_practice_mode_and_btc_filter_toggle() -> None:
     assert cfg["strategies"][0]["module"] == "smart_dca"
 
 
-def test_webhook_signal_execution(tmp: Path) -> None:
-    """Pending TradingView webhook signals execute buy/sell through Engine.executor."""
+def test_run_single_tick_lease_and_skip() -> None:
+    """run_single_tick acquires/releases the D1 lease and skips cleanly when busy."""
     from unittest.mock import MagicMock, patch
     import supervisor
 
-    now_ms = int(time.time() * 1000)
-    bar_ms = 86_400_000
-    base_ts = ((now_ms // bar_ms) - 40) * bar_ms
-    bars = [
-        {"time": base_ts + i * bar_ms, "open": 5000.0, "high": 5050.0,
-         "low": 4950.0, "close": 5000.0, "volume": 10.0}
-        for i in range(40)
-    ]
+    fake_conn = MagicMock()
+    tick_calls = []
 
-    class _WebhookClient(_DummyPublicClient):
-        def round_qty(self, pair: str, qty: float) -> float:
-            return int(qty * 10000) / 10000.0
+    with patch.object(supervisor.store, "connect", return_value=fake_conn), \
+         patch.object(supervisor.store, "acquire_lease", return_value=True) as acq, \
+         patch.object(supervisor.store, "release_lease") as rel, \
+         patch.object(supervisor, "_tick", side_effect=lambda c: tick_calls.append(c)):
+        res = supervisor.run_single_tick()
+    assert res["ok"] is True and "duration_ms" in res and "skipped" not in res, res
+    assert len(tick_calls) == 1
+    assert acq.call_count == 1 and rel.call_count == 1
+    assert fake_conn.close.call_count == 1
 
-        def min_notional(self, pair: str) -> float:
-            return 100.0
-
-        def min_quantity(self, pair: str) -> float:
-            return 0.0001
-
-    client = _WebhookClient(bars)
-    cfg = config_gen.build_config(
-        "pro",
-        [{"id": "s1", "template": "smart_dca", "market": "I-BTC_INR", "enabled": True, "weight": 1.0}],
-        kill_switch_file=str(tmp / "wh_kill"),
-        exchange="coindcx",
-    )
-    dbp = tmp / "wh_user.db"
-    shared = {("coindcx", "I-BTC_INR", "1d"): list(bars)}
-    marked: list[tuple[str, str, str | None]] = []
-
-    with patch.object(supervisor, "_thread_db", return_value=MagicMock()), \
-         patch.object(store, "mark_webhook_signal", side_effect=lambda db, sid, st, err=None: marked.append((sid, st, err))):
-        with tenant.use_tenant(tenant.TenantCtx(user_id="wh_u", cfg=cfg, db_path=dbp, live=False, exchange="coindcx")):
-            try:
-                audit.init()
-                eng = engine.Engine(cfg, client=client)
-                supervisor._process_webhook_signals(
-                    eng, "coindcx",
-                    [{"id": "sig_buy", "market": "I-BTC_INR", "action": "buy", "created_at": int(time.time())}],
-                    shared,
-                )
-                qty_after_buy, _ = audit.get_position("webhook_tv", "I-BTC_INR")
-                assert qty_after_buy > 0, f"expected open position after webhook buy, got {qty_after_buy}"
-                supervisor._process_webhook_signals(
-                    eng, "coindcx",
-                    [{"id": "sig_sell", "market": "I-BTC_INR", "action": "sell", "created_at": int(time.time())}],
-                    shared,
-                )
-                qty_after_sell, _ = audit.get_position("webhook_tv", "I-BTC_INR")
-                assert qty_after_sell == 0.0, f"expected flat after webhook sell, got {qty_after_sell}"
-            finally:
-                audit.close_tenant_db(dbp)
-    assert marked == [("sig_buy", "executed", None), ("sig_sell", "executed", None)], marked
+    fake_conn_busy = MagicMock()
+    tick_calls.clear()
+    with patch.object(supervisor.store, "connect", return_value=fake_conn_busy), \
+         patch.object(supervisor.store, "acquire_lease", return_value=False), \
+         patch.object(supervisor.store, "release_lease") as rel_busy, \
+         patch.object(supervisor, "_tick", side_effect=lambda c: tick_calls.append(c)):
+        res_busy = supervisor.run_single_tick()
+    assert res_busy["ok"] is True and res_busy.get("skipped") == "lease_busy", res_busy
+    assert len(tick_calls) == 0
+    assert rel_busy.call_count == 0
+    assert fake_conn_busy.close.call_count == 1
 
 
 def main() -> None:
@@ -478,7 +449,7 @@ def main() -> None:
         test_gateway_sql_error_raises_runtime_error_without_retry()
         test_active_users_unreadable_creds_dry_vs_live()
         test_zero_key_practice_mode_and_btc_filter_toggle()
-        test_webhook_signal_execution(tmp)
+        test_run_single_tick_lease_and_skip()
     print("scale unit tests OK")
 
 

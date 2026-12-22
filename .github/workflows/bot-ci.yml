@@ -7,6 +7,7 @@ name: bot-ci
 on:
   pull_request:
     paths:
+      - "api/**"
       - "bot/**"
       - "strattice/worker/**"
       - "strattice/db/**"
@@ -16,6 +17,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "api/**"
       - "bot/**"
       - "strattice/worker/**"
       - "strattice/db/**"
@@ -40,7 +42,7 @@ jobs:
       - run: pip install -r requirements.txt cryptography numpy
 
       - name: Compile check
-        run: python -m py_compile bot/*.py strattice/worker/*.py
+        run: python -m py_compile bot/*.py strattice/worker/*.py api/*.py
 
       - name: Bot suites
         run: |

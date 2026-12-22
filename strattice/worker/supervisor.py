@@ -20,6 +20,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -42,13 +43,17 @@ from bot import (  # noqa: E402
     candles as bot_candles,
     engine as bot_engine,
     feeds as bot_feeds,
-    sizing as bot_sizing,
     tenant as bot_tenant,
 )
 from bot.client import ExchangeError, make_client, signed_proxies_from_env  # noqa: E402
 from bot.reliability import register_secrets, scrub  # noqa: E402
 
-USERS_DIR = REPO / "data" / "users"
+_default_users_dir = (
+    Path(tempfile.gettempdir()) / "strattice_users"
+    if os.getenv("VERCEL")
+    else REPO / "data" / "users"
+)
+USERS_DIR = Path(os.getenv("SUPERVISOR_USERS_DIR") or _default_users_dir)
 load_dotenv(REPO / "strattice" / ".env")
 load_dotenv(REPO / ".env")  # fall back to repo .env if present
 POLL = max(10, int(os.getenv("SUPERVISOR_POLL", "60")))
@@ -70,6 +75,7 @@ _SAFE_CHILD_ENV_KEYS = (
 )
 
 _shutdown = threading.Event()
+_tick_lock = threading.Lock()
 _last_loop_ok = time.monotonic()
 _holding_lease = False
 _seq_initialized = False
@@ -171,7 +177,7 @@ def _thread_db() -> store.D1:
 
 
 def _kill_rel(uid: str) -> str:
-    return f"data/users/{uid}/KILL"
+    return str(USERS_DIR / uid / "KILL")
 
 
 def _effective_live(u: dict) -> bool:
@@ -520,76 +526,6 @@ def _prefetch_shared_candles(specs: list[tuple[str, dict, dict, Path, str, str]]
     return shared
 
 
-def _process_webhook_signals(
-    eng: bot_engine.Engine,
-    ex: str,
-    pending_signals: list[dict],
-    shared_candles: dict[tuple[str, str, str], list[dict] | None],
-) -> None:
-    if not pending_signals:
-        return
-    db_cli = _thread_db()
-    now_s = int(time.time())
-    for sig in pending_signals:
-        sid = str(sig["id"])
-        created = int(sig.get("created_at") or 0)
-        if created and now_s - created > 900:
-            store.mark_webhook_signal(db_cli, sid, "expired", "signal older than 15m")
-            continue
-        market = config_gen.market_for(ex, str(sig["market"]).upper())
-        action = str(sig["action"]).lower()
-        bars = shared_candles.get((ex, market, eng.interval))
-        price = float(bars[-1]["close"]) if bars else _mark_price(market, ex)
-        if price is None or price <= 0:
-            store.mark_webhook_signal(db_cli, sid, "rejected", f"no price for {market}")
-            continue
-        strat_name = "webhook_tv"
-        candle_ts = created * 1000 if created else int(time.time() * 1000)
-        try:
-            if action == "buy":
-                pos_qty, _ = bot_audit.get_position(strat_name, market)
-                if pos_qty > 0:
-                    store.mark_webhook_signal(db_cli, sid, "rejected", "position already open")
-                    continue
-                qty = bot_sizing.target_qty(market, price, eng.client, sleeve_frac=0.25)
-                if qty <= 0:
-                    store.mark_webhook_signal(db_cli, sid, "rejected", "below min notional or balance")
-                    continue
-                res = eng.executor.place(
-                    strategy=strat_name, market=market, side="buy",
-                    qty=qty, price=price, candle_ts=candle_ts,
-                )
-            elif action == "sell":
-                target_strat = strat_name
-                pos_qty, _ = bot_audit.get_position(target_strat, market)
-                if pos_qty <= 0:
-                    for p in bot_audit.open_positions():
-                        if p["market"] == market and float(p["qty"]) > 0:
-                            target_strat = str(p["strategy"])
-                            pos_qty = float(p["qty"])
-                            break
-                if pos_qty <= 0:
-                    store.mark_webhook_signal(db_cli, sid, "rejected", f"no open position for {market}")
-                    continue
-                res = eng.executor.place(
-                    strategy=target_strat, market=market, side="sell",
-                    qty=pos_qty, price=price, candle_ts=candle_ts,
-                )
-            else:
-                store.mark_webhook_signal(db_cli, sid, "rejected", f"unknown action {action}")
-                continue
-            st = str(res.get("status") or "")
-            if st in ("placed", "dry_run"):
-                store.mark_webhook_signal(db_cli, sid, "executed", None)
-            else:
-                store.mark_webhook_signal(
-                    db_cli, sid, "rejected",
-                    str(res.get("reason") or st or "order blocked"),
-                )
-        except Exception as e:
-            store.mark_webhook_signal(db_cli, sid, "rejected", scrub(str(e)))
-
-
 def _run_inproc_user(
     uid: str,
     u: dict,
@@ -599,7 +535,6 @@ def _run_inproc_user(
     h: str,
     shared_candles: dict[tuple[str, str, str], list[dict] | None],
     signal_memo: tuple[dict, threading.Lock],
-    pending_webhooks: list[dict] | None = None,
 ) -> tuple[str, Exception | None, tuple | None]:
     effective_live = _effective_live(u)
     ex = u.get("exchange") or "coindcx"
@@ -638,8 +573,6 @@ def _run_inproc_user(
                 entry["last_error"] = "halted by kill switch"
             else:
                 eng.run_once(shared_candles=shared_candles, signal_memo=signal_memo)
-                if pending_webhooks:
-                    _process_webhook_signals(eng, ex, pending_webhooks, shared_candles)
                 entry["last_error"] = None
             with bot_audit._tx() as con:
                 projected = _project_con(con, u, cfg["quote_currency"], cred_fp)
@@ -799,19 +732,12 @@ def _reconcile(conn) -> None:
             store.publish_market_candles(conn, shared_candles)
         except Exception as ce:
             print(f"[supervisor] candle cache publish failed: {scrub(str(ce))}", file=sys.stderr)
-        pending_webhooks_by_uid: dict[str, list[dict]] = {}
-        try:
-            pending_webhooks_by_uid = store.fetch_pending_webhook_signals(
-                conn, [uid for uid, _, _, _, _, _ in ready_specs]
-            )
-        except Exception as we:
-            print(f"[supervisor] webhook signal fetch failed: {scrub(str(we))}", file=sys.stderr)
         signal_memo: tuple[dict, threading.Lock] = ({}, threading.Lock())
         pool = _get_pool()
         futs = [
             pool.submit(
                 _run_inproc_user, uid, u, cfg, db, cred_fp, h,
-                shared_candles, signal_memo, pending_webhooks_by_uid.get(uid),
+                shared_candles, signal_memo,
             )
             for uid, u, cfg, db, cred_fp, h in ready_specs
         ]
@@ -965,6 +891,58 @@ def _check_binance_geo() -> None:
             print(f"[supervisor] Binance connectivity check: HTTP {r.status_code}")
     except Exception as e:
         print(f"[supervisor] Binance connectivity check error: {e}", file=sys.stderr)
+
+
+def run_single_tick() -> dict:
+    """Execute one leased supervisor tick for serverless cron invocation."""
+    global _last_loop_ok, _holding_lease
+    if os.name == "posix":
+        os.umask(0o077)
+    register_secrets(
+        os.getenv("CF_API_TOKEN", ""),
+        os.getenv("D1_GATEWAY_TOKEN", ""),
+        os.getenv("ENCRYPTION_MASTER_KEY", ""),
+        os.getenv("ENCRYPTION_MASTER_KEY_PREVIOUS", ""),
+        os.getenv("INTERNAL_API_KEY", ""),
+    )
+    signed_proxies_from_env()
+    USERS_DIR.mkdir(parents=True, exist_ok=True)
+    if not _tick_lock.acquire(blocking=False):
+        return {"ok": True, "skipped": "in_progress", "engines": _engine_count()}
+
+    started = time.monotonic()
+    conn = None
+    acquired = False
+    lease_owner = f"fn-{_OWNER_ID}-{uuid.uuid4().hex[:6]}"
+    try:
+        conn = store.connect()
+        acquired = store.acquire_lease(
+            conn, lease_owner, ttl_s=240,
+            shard_id=SHARD_ID, shard_total=SHARD_TOTAL,
+        )
+        if not acquired:
+            return {"ok": True, "skipped": "lease_busy", "engines": _engine_count()}
+        _holding_lease = True
+        _tick(conn)
+        _last_loop_ok = time.monotonic()
+        duration_ms = round((time.monotonic() - started) * 1000)
+        return {"ok": True, "engines": _engine_count(), "duration_ms": duration_ms}
+    except Exception as e:
+        err_s = scrub(str(e))
+        print(f"[supervisor] tick error: {err_s}", file=sys.stderr)
+        if conn is not None:
+            try:
+                store.report_ops_error(conn, "supervisor", err_s)
+            except Exception:
+                pass
+        raise
+    finally:
+        if acquired and conn is not None:
+            store.release_lease(conn, lease_owner, shard_id=SHARD_ID, shard_total=SHARD_TOTAL)
+        _holding_lease = False
+        if conn is not None:
+            conn.close()
+        _tick_lock.release()
 
 
 def main() -> None:
