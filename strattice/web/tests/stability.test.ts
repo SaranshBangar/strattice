@@ -156,14 +156,14 @@ describe("stability & third-party independence", () => {
     expect(
       isOpsHealthy(
         baseOverview,
-        { ...healthySup, last_heartbeat: nowSec - 300 },
+        { ...healthySup, last_heartbeat: nowSec - 700 },
         nowMs,
       ),
     ).toBe(false);
     expect(
       isOpsHealthy(
         baseOverview,
-        { desired_state: "paused", last_heartbeat: nowSec - 300, last_error: null },
+        { desired_state: "paused", last_heartbeat: nowSec - 700, last_error: null },
         nowMs,
       ),
     ).toBe(true);

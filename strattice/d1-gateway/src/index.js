@@ -2,6 +2,8 @@ const MAX_BODY_BYTES = 512 * 1024;
 const MAX_PARAMS = 100;
 const MAX_BATCH = 50;
 const BACKUP_RETENTION_DAYS = 30;
+const DEFAULT_WORKER_TICK_URL =
+  "https://strattice-worker-saransh-bangar.vercel.app/api/tick";
 const BACKUP_TABLES = [
   "user",
   "subscriptions",
@@ -203,6 +205,28 @@ async function updateAlertState(env, key, ok, message) {
   return { status: nextStatus, failCount: nextFails, message };
 }
 
+async function triggerWorkerTick(env) {
+  const tickUrl = env.WORKER_TICK_URL || DEFAULT_WORKER_TICK_URL;
+  const r = await fetch(tickUrl, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.GATEWAY_TOKEN}`,
+      "content-type": "application/json",
+    },
+    body: "{}",
+    signal: AbortSignal.timeout(55000),
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    throw new Error(`worker tick HTTP ${r.status}: ${text.slice(0, 240)}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { ok: true, raw: text.slice(0, 200) };
+  }
+}
+
 async function runWatchdog(env) {
   const nowS = Math.floor(Date.now() / 1000);
   const ctrl = await env.DB.prepare(
@@ -217,7 +241,7 @@ async function runWatchdog(env) {
   } else {
     const lastHb = Number(ctrl.last_heartbeat ?? 0);
     const age = nowS - lastHb;
-    const ok = lastHb > 0 && age <= 240;
+    const ok = lastHb > 0 && age <= 660;
     workerRes = await updateAlertState(
       env,
       "worker_heartbeat",
@@ -312,6 +336,10 @@ const gateway = {
     }
 
     try {
+      if (url.pathname === "/ops/tick") {
+        await readJsonBody(request, true);
+        return json({ success: true, ...(await triggerWorkerTick(env)) });
+      }
       if (url.pathname === "/ops/watchdog") {
         await readJsonBody(request, true);
         return json({ success: true, ...(await runWatchdog(env)) });
@@ -375,15 +403,25 @@ const gateway = {
       return;
     }
     ctx.waitUntil(
-      runWatchdog(env).catch(async (e) => {
-        const msg = e instanceof Error ? e.message : String(e);
-        await logOpsError(env, "watchdog-cron", "error", msg);
-        await notifyOpsEmail(env, {
-          key: "watchdog_cron",
-          status: "error",
-          message: msg,
-        });
-      }),
+      (async () => {
+        try {
+          await triggerWorkerTick(env);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          await logOpsError(env, "worker-tick-cron", "error", msg);
+        }
+        try {
+          await runWatchdog(env);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          await logOpsError(env, "watchdog-cron", "error", msg);
+          await notifyOpsEmail(env, {
+            key: "watchdog_cron",
+            status: "error",
+            message: msg,
+          });
+        }
+      })(),
     );
   },
 };

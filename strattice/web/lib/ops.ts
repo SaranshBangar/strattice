@@ -173,7 +173,7 @@ export function isOpsHealthy(
   if (!paused) {
     if (
       supervisor.last_heartbeat == null ||
-      nowSec - supervisor.last_heartbeat > 240
+      nowSec - supervisor.last_heartbeat > 660
     ) {
       return false;
     }

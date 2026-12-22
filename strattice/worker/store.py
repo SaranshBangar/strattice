@@ -171,18 +171,6 @@ _ALLOW_SHORTING_DDL = ("alter table notification_prefs add column allow_shorting
                        "integer not null default 0")
 _BTC_FILTER_DDL = ("alter table notification_prefs add column btc_filter_enabled "
                    "integer not null default 1")
-_WEBHOOK_SIGNALS_DDL = """create table if not exists webhook_signals (
-  id           text primary key,
-  user_id      text not null references user(id) on delete cascade,
-  market       text not null,
-  action       text not null,
-  source       text not null default 'tradingview',
-  note         text,
-  status       text not null default 'pending',
-  error        text,
-  created_at   integer not null,
-  processed_at integer
-)"""
 
 
 def _ignore_dup(db: D1, ddl: str) -> None:
@@ -1090,52 +1078,3 @@ def report_ops_error(
                 db.query(sql, params)
             except Exception:
                 pass
-
-
-def fetch_pending_webhook_signals(db: D1, user_ids: list[str]) -> dict[str, list[dict]]:
-    """Fetch queued TradingView/webhook signals for active shard users."""
-    if not user_ids:
-        return {}
-    by_user: dict[str, list[dict]] = {}
-    stmts: list[tuple[str, list]] = []
-    for batch in _chunked(user_ids, 90):
-        ph = ",".join("?" for _ in batch)
-        stmts.append((
-            f"""select id, user_id, market, action, source, note, created_at
-               from webhook_signals
-               where status = 'pending' and user_id in ({ph})
-               order by created_at asc limit 50""",
-            list(batch),
-        ))
-    try:
-        results = db.batch(stmts)
-    except RuntimeError as e:
-        if "no such table: webhook_signals" not in str(e):
-            raise
-        db.query(_WEBHOOK_SIGNALS_DDL)
-        return {}
-    for rows in results:
-        for r in rows:
-            by_user.setdefault(str(r["user_id"]), []).append(dict(r))
-    return by_user
-
-
-def mark_webhook_signal(
-    db: D1,
-    signal_id: str,
-    status: str,
-    error: str | None = None,
-) -> None:
-    """Update a webhook_signals row after execution or rejection."""
-    now_s = int(time.time())
-    err_s = str(error)[:300] if error else None
-    try:
-        db.query(
-            """update webhook_signals
-               set status = ?, error = ?, processed_at = ?
-               where id = ? and status = 'pending'""",
-            [status, err_s, now_s, signal_id],
-        )
-    except RuntimeError as e:
-        if "no such table: webhook_signals" not in str(e):
-            raise

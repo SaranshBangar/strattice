@@ -435,30 +435,6 @@ create table if not exists ops_backups (
 create index if not exists idx_ops_backups_created on ops_backups(created_at desc);
 
 -- Platform upgrades (0015)
-create table if not exists webhook_tokens (
-  user_id      text primary key references user(id) on delete cascade,
-  token_hash   text unique not null,
-  token_enc    text not null,
-  enabled      integer not null default 1,
-  created_at   text not null default (datetime('now')),
-  last_used_at integer
-);
-
-create table if not exists webhook_signals (
-  id           text primary key,
-  user_id      text not null references user(id) on delete cascade,
-  market       text not null,
-  action       text not null,
-  source       text not null default 'tradingview',
-  note         text,
-  status       text not null default 'pending',
-  error        text,
-  created_at   integer not null,
-  processed_at integer
-);
-create index if not exists idx_webhook_signals_pending on webhook_signals(status, created_at);
-create index if not exists idx_webhook_signals_user on webhook_signals(user_id, created_at desc);
-
 create table if not exists admin_audit_logs (
   id             text primary key,
   admin_email    text not null,
